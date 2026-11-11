@@ -1,0 +1,320 @@
+/* ============================================================
+   RESET & BASE
+   ============================================================ */
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+body {
+  font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Tahoma, Arial, sans-serif;
+  font-size: clamp(13px, 0.9vw + 8px, 15px);
+  color: #1e293b;
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  background-image: url('../images/background.jpg');
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  background-attachment: fixed;
+  background-color: #e8f4fd;
+
+  position: relative;
+  overflow: hidden;
+  padding: 2vh 2vw;
+}
+
+body::before {
+  content: "";
+  position: absolute;
+  top: 0; left: 0; right: 0; bottom: 0;
+  background-image:
+    radial-gradient(circle at 10% 20%, rgba(0, 120, 212, 0.05) 0%, transparent 20%),
+    radial-gradient(circle at 90% 80%, rgba(0, 120, 212, 0.05) 0%, transparent 20%);
+  pointer-events: none;
+}
+
+/* ============================================================
+   CONTAINER — FLUID
+   ============================================================ */
+.login-container {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  max-width: clamp(300px, 28vw + 100px, 440px);
+  padding: 1vh 1vw;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+/* ============================================================
+   LOGIN CARD — CHIỀU CAO CÂN ĐỐI
+   ============================================================ */
+.login-card {
+  width: 100%;
+  background: #ffffff;
+  border-radius: clamp(8px, 1vw, 14px);
+  box-shadow:
+    0 20px 40px rgba(0, 80, 160, 0.10),
+    0 4px 12px rgba(0, 80, 160, 0.06),
+    0 0 0 1px rgba(0, 120, 212, 0.08);
+  /* 🎯 Giảm nhẹ padding dọc (trước: 40/60px → giờ: 28/42px) */
+  padding: clamp(28px, 4vh, 42px) clamp(18px, 3vw, 30px) clamp(24px, 3.5vh, 38px);
+  text-align: center;
+  border-top: clamp(3px, 0.3vw, 4px) solid #0078d4;
+  animation: slideUp 0.4s ease-out;
+}
+
+@keyframes slideUp {
+  from { opacity: 0; transform: translateY(20px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+/* ============================================================
+   LOGO — FLUID
+   ============================================================ */
+.logo-wrapper {
+  display: flex;
+  justify-content: center;
+  /* 🎯 Giảm nhẹ khoảng cách dưới logo (trước: 16/28px → giờ: 10/18px) */
+  margin-bottom: clamp(10px, 1.6vh, 18px);
+}
+
+.logo-wrapper img {
+  width: clamp(90px, 9vw, 150px);
+  height: auto;
+  object-fit: contain;
+
+  -webkit-mask-image: radial-gradient(
+    ellipse 90% 88% at center,
+    #000 45%, rgba(0, 0, 0, 0.85) 60%,
+    rgba(0, 0, 0, 0.4) 78%, transparent 100%
+  );
+  mask-image: radial-gradient(
+    ellipse 90% 88% at center,
+    #000 45%, rgba(0, 0, 0, 0.85) 60%,
+    rgba(0, 0, 0, 0.4) 78%, transparent 100%
+  );
+}
+
+/* ============================================================
+   TIÊU ĐỀ — FLUID
+   ============================================================ */
+.system-title {
+  font-size: clamp(14px, 1.1vw + 8px, 18px);
+  font-weight: 700;
+  color: #0f172a;
+  line-height: 1.35;
+  margin-bottom: clamp(4px, 0.6vh, 8px);
+  letter-spacing: -0.2px;
+}
+
+.hospital-name {
+  font-size: clamp(11px, 0.5vw + 8px, 13px);
+  font-weight: 500;
+  color: #64748b;
+  /* 🎯 Giảm nhẹ margin dưới (trước: 26/40px → giờ: 18/28px) */
+  margin-bottom: clamp(18px, 2.5vh, 28px);
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+
+/* ============================================================
+   FORM — FLUID
+   ============================================================ */
+.login-form {
+  display: flex;
+  flex-direction: column;
+  /* 🎯 Giảm nhẹ khoảng cách (trước: 16/24px → giờ: 12/18px) */
+  gap: clamp(12px, 1.6vh, 18px);
+  text-align: left;
+}
+
+.input-group {
+  display: flex;
+  flex-direction: column;
+  gap: clamp(4px, 0.6vh, 7px);
+}
+
+.input-group label {
+  font-size: clamp(11.5px, 0.4vw + 8px, 13.5px);
+  font-weight: 600;
+  color: #334155;
+}
+
+.input-wrapper {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.input-wrapper svg {
+  position: absolute;
+  left: clamp(9px, 0.8vw, 13px);
+  width: clamp(14px, 1vw, 18px);
+  height: clamp(14px, 1vw, 18px);
+  color: #94a3b8;
+  pointer-events: none;
+  transition: color 0.2s;
+}
+
+.input-wrapper input {
+  width: 100%;
+  /* 🎯 Giảm nhẹ padding dọc (trước: 13/18px → giờ: 11/15px) */
+  padding: clamp(11px, 1.4vh, 15px) clamp(9px, 0.8vw, 12px)
+           clamp(11px, 1.4vh, 15px) clamp(32px, 3vw, 40px);
+  font-family: inherit;
+  font-size: clamp(12.5px, 0.4vw + 8px, 14px);
+  color: #0f172a;
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  border-radius: clamp(5px, 0.5vw, 7px);
+  outline: none;
+  transition: border-color 0.2s, box-shadow 0.2s, background 0.2s;
+}
+
+.input-wrapper input::placeholder {
+  color: #94a3b8;
+  font-size: clamp(12px, 0.4vw + 8px, 13.5px);
+}
+
+.input-wrapper input:hover {
+  background: #f1f5f9;
+}
+
+.input-wrapper input:focus {
+  background: #ffffff;
+  border-color: #0078d4;
+  box-shadow: 0 0 0 3px rgba(0, 120, 212, 0.15);
+}
+
+.input-wrapper input:focus + svg,
+.input-wrapper:focus-within svg {
+  color: #0078d4;
+}
+
+/* ============================================================
+   TÙY CHỌN — FLUID
+   ============================================================ */
+.form-options {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: clamp(11.5px, 0.35vw + 8px, 13px);
+  margin-top: clamp(1px, 0.2vh, 4px);
+  margin-bottom: clamp(3px, 0.5vh, 7px);
+  gap: clamp(6px, 0.6vw, 10px);
+}
+
+.remember-me {
+  display: flex;
+  align-items: center;
+  gap: clamp(5px, 0.4vw, 7px);
+  color: #475569;
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+}
+
+.remember-me input[type="checkbox"] {
+  width: clamp(12px, 0.8vw, 15px);
+  height: clamp(12px, 0.8vw, 15px);
+  accent-color: #0078d4;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.forgot-password {
+  color: #0078d4;
+  text-decoration: none;
+  font-weight: 500;
+  transition: color 0.2s;
+  white-space: nowrap;
+}
+
+.forgot-password:hover {
+  color: #005a9e;
+  text-decoration: underline;
+}
+
+/* ============================================================
+   NÚT ĐĂNG NHẬP — CHIỀU CAO VỪA PHẢI
+   ============================================================ */
+.btn-login {
+  width: 100%;
+  /* 🎯 Giảm nhẹ padding dọc (trước: 13/18px → giờ: 11/15px) */
+  padding: clamp(11px, 1.4vh, 15px) clamp(14px, 1.5vw, 20px);
+  margin-top: clamp(3px, 0.6vh, 8px);
+  font-family: inherit;
+  font-size: clamp(13px, 0.4vw + 8px, 15px);
+  font-weight: 600;
+  color: #ffffff;
+  background: linear-gradient(135deg, #0078d4 0%, #0067c0 100%);
+  border: none;
+  border-radius: clamp(5px, 0.5vw, 7px);
+  cursor: pointer;
+  box-shadow: 0 4px 12px rgba(0, 120, 212, 0.30);
+  transition: transform 0.15s, box-shadow 0.2s, background 0.2s;
+}
+
+.btn-login:hover {
+  background: linear-gradient(135deg, #0067c0 0%, #005a9e 100%);
+  box-shadow: 0 6px 16px rgba(0, 120, 212, 0.40);
+  transform: translateY(-1px);
+}
+
+.btn-login:active {
+  transform: translateY(0);
+  box-shadow: 0 2px 8px rgba(0, 120, 212, 0.30);
+}
+
+.btn-login:focus {
+  outline: none;
+  box-shadow: 0 0 0 4px rgba(0, 120, 212, 0.25);
+}
+
+/* ============================================================
+   FOOTER — FLUID
+   ============================================================ */
+.login-footer {
+  /* 🎯 Giảm nhẹ margin trên (trước: 14/22px → giờ: 10/16px) */
+  margin-top: clamp(10px, 1.4vh, 16px);
+  text-align: center;
+  font-size: clamp(10px, 0.3vw + 8px, 12px);
+  color: #ffffff;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
+  line-height: 1.5;
+}
+
+.login-footer p {
+  margin: 1px 0;
+}
+
+/* ============================================================
+   MEDIA QUERY DỰ PHÒNG (chỉ cho màn hình rất nhỏ)
+   ============================================================ */
+@media (max-width: 360px) {
+  body {
+    padding: 1vh 1vw;
+  }
+  .login-container {
+    max-width: 100%;
+  }
+  .login-card {
+    padding: 22px 14px 20px;
+  }
+  .login-form {
+    gap: 10px;
+  }
+  .input-wrapper input {
+    padding: 10px 10px 10px 34px;
+  }
+  .btn-login {
+    padding: 10px 14px;
+  }
+}

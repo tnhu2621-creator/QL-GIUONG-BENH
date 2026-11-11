@@ -1,0 +1,191 @@
+/* ============================================================
+   PHÂN QUYỀN NGƯỜI DÙNG — STYLE RIÊNG
+   ============================================================ */
+
+/* Thanh công cụ tìm kiếm */
+.head-tools { display: flex; align-items: center; gap: 8px; }
+
+.search-box {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  background: #fff;
+  border: 1px solid #d6d6d6;
+  border-radius: 5px;
+  padding: 6px 10px;
+  width: 260px;
+  transition: border-color .12s, box-shadow .12s;
+}
+.search-box:focus-within {
+  border-color: #0078d4;
+  box-shadow: 0 0 0 2px rgba(0, 120, 212, .18);
+}
+.search-box svg { width: 14px; height: 14px; color: #8a8886; flex-shrink: 0; }
+.search-box input {
+  border: 0; outline: 0; background: transparent;
+  font-family: inherit; font-size: 12.5px; width: 100%;
+}
+
+.select {
+  font-family: inherit;
+  font-size: 12.5px;
+  padding: 6px 10px;
+  border: 1px solid #d6d6d6;
+  border-radius: 5px;
+  background: #fff;
+  cursor: pointer;
+  outline: none;
+}
+.select:focus { border-color: #0078d4; box-shadow: 0 0 0 2px rgba(0, 120, 212, .18); }
+
+/* Stats */
+.stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+  margin-bottom: 18px;
+}
+.stat {
+  background: #fff;
+  border: 1px solid #e5e5e5;
+  border-left: 3px solid #0078d4;
+  border-radius: 7px;
+  padding: 11px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .04);
+}
+.stat .lbl { font-size: 11.5px; color: #6b6b6b; }
+.stat .val { font-size: 22px; font-weight: 600; line-height: 1; color: #1b1b1b; }
+.stat.total { border-left-color: #0067c0; }
+.stat.admin { border-left-color: #c42b1c; }
+.stat.doctor { border-left-color: #0078d4; }
+.stat.nurse { border-left-color: #107c10; }
+
+/* Bảng dữ liệu */
+.table-wrap {
+  background: #fff;
+  border: 1px solid #e5e5e5;
+  border-radius: 8px;
+  overflow: hidden;
+  margin-bottom: 20px;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.03);
+}
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+.data-table thead {
+  background: #f8f9fa;
+}
+.data-table th {
+  text-align: left;
+  padding: 10px 12px;
+  font-weight: 600;
+  color: #444;
+  border-bottom: 1px solid #e5e5e5;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+}
+.data-table td {
+  padding: 10px 12px;
+  border-bottom: 1px solid #f0f0f0;
+  color: #333;
+}
+.data-table tbody tr:hover { background: #f8fbff; }
+.data-table tbody tr.selected { background: #e1effa; }
+.data-table tbody tr:last-child td { border-bottom: none; }
+
+/* Badge vai trò */
+.badge {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: 10px;
+}
+.badge-admin { background: #fde7e5; color: #a8231a; }
+.badge-doctor { background: #e1effa; color: #0067c0; }
+.badge-nurse { background: #e3f4e3; color: #0b6a0b; }
+.badge-cashier { background: #fdf3dd; color: #91620a; }
+
+/* Status dot */
+.status-dot {
+  display: inline-block;
+  width: 8px; height: 8px;
+  border-radius: 50%;
+  margin-right: 5px;
+}
+.status-dot.active { background: #107c10; }
+.status-dot.inactive { background: #8a8886; }
+
+/* Ma trận phân quyền */
+.permission-section {
+  background: #fff;
+  border: 1px solid #e5e5e5;
+  border-radius: 8px;
+  padding: 18px 20px;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.03);
+}
+.perm-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 14px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid #f0f0f0;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.perm-header h3 {
+  font-size: 14px;
+  font-weight: 600;
+  color: #1b1b1b;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.role-tag {
+  font-size: 11px;
+  font-weight: 600;
+  color: #a8231a;
+  background: #fde7e5;
+  padding: 3px 9px;
+  border-radius: 10px;
+}
+
+.perm-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+.perm-table thead { background: #f8f9fa; }
+.perm-table th {
+  text-align: center;
+  padding: 10px;
+  font-weight: 600;
+  color: #444;
+  border-bottom: 1px solid #e5e5e5;
+  font-size: 12px;
+  text-transform: uppercase;
+}
+.perm-table th:first-child { text-align: left; padding-left: 14px; }
+.perm-table td {
+  padding: 10px 14px;
+  border-bottom: 1px solid #f0f0f0;
+  text-align: center;
+}
+.perm-table td:first-child {
+  text-align: left;
+  color: #333;
+  font-weight: 500;
+}
+.perm-table tbody tr:hover { background: #f8fbff; }
+.perm-table input[type="checkbox"] {
+  width: 16px; height: 16px;
+  accent-color: #0078d4;
+  cursor: pointer;
+}

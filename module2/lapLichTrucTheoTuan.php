@@ -19,16 +19,31 @@ $ho_ten_nv = $_SESSION['ho_ten'] ?? 'Khách';
 $vai_tro_nv = nhanVaiTro();
 
 // ==================== LẤY KHOA CỦA NGƯỜI DÙNG ====================
-$current_user_ma_khoa = $_SESSION['ma_khoa'] ?? null;
-if (empty($current_user_ma_khoa)) {
-    try {
-        $st = $pdo->prepare("SELECT MaKhoa FROM tai_khoan WHERE MaTaiKhoan = ?");
-        $st->execute([$_SESSION['user_id']]);
-        $current_user_ma_khoa = $st->fetchColumn();
-        if ($current_user_ma_khoa) $_SESSION['ma_khoa'] = $current_user_ma_khoa;
-    } catch (PDOException $e) { }
+// 🔧 FIX LỖI: Kiểm tra quyền Admin chính xác (không phân biệt hoa/thường)
+$vai_tro_lower = mb_strtolower($vai_tro_nv, 'UTF-8');
+$is_admin = (strpos($vai_tro_lower, 'admin') !== false || strpos($vai_tro_lower, 'quản trị') !== false);
+
+// Nếu hệ thống có sẵn hàm laAdmin() từ core.php thì ưu tiên dùng để chắc chắn
+if (function_exists('laAdmin') && laAdmin()) {
+    $is_admin = true;
 }
-$is_admin = ($vai_tro_nv === 'ADMIN' || empty($current_user_ma_khoa));
+
+$current_user_ma_khoa = $_SESSION['ma_khoa'] ?? null;
+
+if (!$is_admin) {
+    // Chỉ tìm MaKhoa nếu không phải là Admin
+    if (empty($current_user_ma_khoa)) {
+        try {
+            $st = $pdo->prepare("SELECT MaKhoa FROM tai_khoan WHERE MaTaiKhoan = ?");
+            $st->execute([$_SESSION['user_id']]);
+            $current_user_ma_khoa = $st->fetchColumn();
+            if ($current_user_ma_khoa) $_SESSION['ma_khoa'] = $current_user_ma_khoa;
+        } catch (PDOException $e) { }
+    }
+} else {
+    // 🔧 Nếu là Admin, gán lại thành null để không bị giới hạn quyền xem theo khoa
+    $current_user_ma_khoa = null; 
+}
 
 $selected_khoa = $is_admin
     ? (isset($_GET['khoa']) ? (int)$_GET['khoa'] : null)

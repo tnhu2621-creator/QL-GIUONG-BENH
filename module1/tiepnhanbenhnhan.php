@@ -7,6 +7,7 @@
  * 🔧 CẬP NHẬT: 
  *   - Chỉ hiển thị & tiếp nhận theo khoa của tài khoản đăng nhập
  *   - Dropdown "Bác sĩ tiếp nhận" trong modal CHỈ hiện bác sĩ thuộc khoa
+ *   - Xóa chức năng Xem lịch sử
  * ============================================================
  */
 require_once __DIR__ . '/../config/auth.php';
@@ -533,33 +534,6 @@ try {
         $ds_cho = $stmt->fetchAll();
     }
 
-    if ($is_admin) {
-        $ds_lich_su = $pdo->query(
-            "SELECT tn.MaTiepNhan, tn.NgayGioTiepNhan, tn.NgayRa, tn.TrangThai, tn.MucDoUuTien, bn.MaHoSo, bn.HoTen, k.TenKhoa,
-                    CONCAT(p.SoPhong, '-', LPAD(g.SoGiuong, 2, '0')) AS giuong
-               FROM TIEP_NHAN_NOI_TRU tn
-               JOIN BENH_NHAN bn ON bn.MaBenhNhan = tn.MaBenhNhan
-               JOIN KHOA k ON k.MaKhoa = tn.MaKhoa
-               LEFT JOIN GIUONG g ON g.MaGiuong = tn.BenhNhanDangNoiTru
-               LEFT JOIN PHONG p ON p.MaPhong = g.MaPhong
-              ORDER BY tn.NgayGioTiepNhan DESC, tn.MaTiepNhan DESC LIMIT 30"
-        )->fetchAll();
-    } else {
-        $stmt = $pdo->prepare(
-            "SELECT tn.MaTiepNhan, tn.NgayGioTiepNhan, tn.NgayRa, tn.TrangThai, tn.MucDoUuTien, bn.MaHoSo, bn.HoTen, k.TenKhoa,
-                    CONCAT(p.SoPhong, '-', LPAD(g.SoGiuong, 2, '0')) AS giuong
-               FROM TIEP_NHAN_NOI_TRU tn
-               JOIN BENH_NHAN bn ON bn.MaBenhNhan = tn.MaBenhNhan
-               JOIN KHOA k ON k.MaKhoa = tn.MaKhoa
-               LEFT JOIN GIUONG g ON g.MaGiuong = tn.BenhNhanDangNoiTru
-               LEFT JOIN PHONG p ON p.MaPhong = g.MaPhong
-              WHERE tn.MaKhoa = ?
-              ORDER BY tn.NgayGioTiepNhan DESC, tn.MaTiepNhan DESC LIMIT 30"
-        );
-        $stmt->execute([$user_ma_khoa ?: 0]);
-        $ds_lich_su = $stmt->fetchAll();
-    }
-
 } catch (PDOException $e) {
     error_log('[tiepnhan] ' . $e->getMessage());
     http_response_code(500);
@@ -639,10 +613,6 @@ $tongGiuong = $tk['tong'] ?? 0;
     </button>
     <?php endif; ?>
 
-    <button type="button" class="tbtn" id="btn-lichsu">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-      Lịch sử
-    </button>
     <button type="button" class="tbtn" id="btn-in">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
       In phiếu tiếp nhận
@@ -1062,35 +1032,6 @@ $tongGiuong = $tk['tong'] ?? 0;
 </dialog>
 <?php endif; ?>
 
-<dialog id="dlg-lichsu" class="tn-dlg" style="width:860px">
-  <div class="dlg-body">
-    <h4>Lịch sử tiếp nhận gần đây (30 lượt mới nhất)</h4>
-    <table>
-      <thead><tr><th>Số phiếu</th><th>Bệnh nhân</th><th>Khoa</th><th>Giường</th><th>Vào viện</th><th>Trạng thái</th><th>Thao tác</th></tr></thead>
-      <tbody>
-        <?php if (!$ds_lich_su): ?><tr><td colspan="7" style="text-align:center;color:#605e5c">Chưa có lượt tiếp nhận nào.</td></tr><?php endif; ?>
-        <?php foreach ($ds_lich_su as $ls): ?>
-        <tr>
-          <td>TN-<?php echo str_pad((string)$ls['MaTiepNhan'], 6, '0', STR_PAD_LEFT); ?></td>
-          <td><strong><?php echo h($ls['HoTen']); ?></strong><br><span style="color:#605e5c"><?php echo h($ls['MaHoSo']); ?></span></td>
-          <td><?php echo h($ls['TenKhoa']); ?></td>
-          <td><?php echo h($ls['giuong'] ?? '—'); ?></td>
-          <td><?php echo h(date('d/m/Y H:i', strtotime($ls['NgayGioTiepNhan']))); ?></td>
-          <td><?php echo h(TN_TRANG_THAI[$ls['TrangThai']] ?? $ls['TrangThai']); ?><?php echo $ls['MucDoUuTien'] === 'CAP_CUU' ? ' · <strong style="color:#a8231a">Cấp cứu</strong>' : ''; ?></td>
-          <td>
-            <a href="tiepnhanbenhnhan.php?in=<?php echo (int)$ls['MaTiepNhan']; ?>" target="_blank" rel="noopener">In phiếu</a>
-            <?php if ($ls['TrangThai'] === 'CHO_PHAN_GIUONG' && $coQuyenSua): ?>
-              <button type="button" class="lnk red" data-huy-tn="<?php echo (int)$ls['MaTiepNhan']; ?>">Hủy tiếp nhận</button>
-            <?php endif; ?>
-          </td>
-        </tr>
-        <?php endforeach; ?>
-      </tbody>
-    </table>
-    <div class="acts"><button type="button" class="btn btn-secondary" data-dong="dlg-lichsu">Đóng</button></div>
-  </div>
-</dialog>
-
 <dialog id="dlg-huongdan" class="tn-dlg" style="width:520px">
   <div class="dlg-body">
     <h4>Hướng dẫn tiếp nhận</h4>
@@ -1099,7 +1040,7 @@ $tongGiuong = $tk['tong'] ?? 0;
       <li>Chọn bệnh nhân trong danh sách chờ (có thể tìm hoặc lọc theo ưu tiên, khoa).</li>
       <li>Chọn khoa, buồng và một giường trống ở khung bên phải.</li>
       <li>Kiểm tra chẩn đoán, bác sĩ, mức độ ưu tiên rồi bấm <strong>Xác nhận tiếp nhận</strong>.</li>
-      <li>Bấm <strong>In phiếu tiếp nhận</strong> để in phiếu cho bệnh nhân đang chọn, hoặc <strong>Lịch sử</strong> để xem và in lại phiếu cũ.</li>
+      <li>Bấm <strong>In phiếu tiếp nhận</strong> để in phiếu cho bệnh nhân đang chọn.</li>
       <?php if (!$is_admin): ?>
       <li>🔒 <strong>Lưu ý:</strong> Tài khoản của bạn chỉ được tiếp nhận bệnh nhân thuộc <strong>Khoa <?php echo h($user_ten_khoa); ?></strong>.</li>
       <?php endif; ?>
@@ -1107,15 +1048,6 @@ $tongGiuong = $tk['tong'] ?? 0;
     <div class="acts"><button type="button" class="btn btn-primary" data-dong="dlg-huongdan">Đã hiểu</button></div>
   </div>
 </dialog>
-
-<?php if ($coQuyenSua): ?>
-<form id="form-huy-tn" method="POST" action="tiepnhanbenhnhan.php" style="display:none">
-  <input type="hidden" name="csrf" value="<?php echo h($_SESSION['csrf']); ?>">
-  <input type="hidden" name="action" value="huy_tiep_nhan">
-  <input type="hidden" name="ma_tiep_nhan" id="huy-ma-tn" value="">
-  <input type="hidden" name="ly_do" id="huy-ly-do" value="">
-</form>
-<?php endif; ?>
 
 <script>
 (function () {
@@ -1356,19 +1288,9 @@ $tongGiuong = $tk['tong'] ?? 0;
     if (!ma) { showToast('Hãy chọn một bệnh nhân để in phiếu'); return; }
     window.open('tiepnhanbenhnhan.php?in=' + encodeURIComponent(ma), '_blank');
   });
-  $('btn-lichsu').addEventListener('click', function () { $('dlg-lichsu').showModal(); });
   $('btn-huongdan').addEventListener('click', function () { $('dlg-huongdan').showModal(); });
   document.querySelectorAll('[data-dong]').forEach(function (b) { b.addEventListener('click', function () { $(b.getAttribute('data-dong')).close(); }); });
   document.querySelectorAll('dialog').forEach(function (d) { d.addEventListener('click', function (e) { if (e.target === d) d.close(); }); });
-
-  document.querySelectorAll('[data-huy-tn]').forEach(function (b) {
-    b.addEventListener('click', function () {
-      var ly = prompt('Nhập lý do hủy tiếp nhận:');
-      if (ly === null) return;
-      if (!ly.trim()) { alert('Phải nhập lý do hủy tiếp nhận.'); return; }
-      $('huy-ma-tn').value = b.getAttribute('data-huy-tn'); $('huy-ly-do').value = ly.trim(); $('form-huy-tn').submit();
-    });
-  });
 
   var timer = null;
   function datCheDoBenhNhanCo(co) {

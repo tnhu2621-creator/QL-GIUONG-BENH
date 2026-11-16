@@ -3,6 +3,9 @@
  * BÁO CÁO BIẾN ĐỘNG KHOA
  * 🔧 SỬA: Đọc tên + địa chỉ bệnh viện từ bảng CAU_HINH
  *        (đồng bộ với trang Cấu hình hệ thống)
+ * 🔧 SỬA LẦN 2: Áp dụng font Times New Roman cho cả file xuất Excel và PDF
+ * 🔧 SỬA LẦN 3: Hoàn thiện chức năng lọc nhanh (JS) và lọc theo nhóm chỉ số (PHP + Table columns)
+ * 🔧 SỬA LẦN 4: Sửa lỗi Undefined index TongGiuong ở sidebar và lỗi vỡ layout bảng khi ẩn cột.
  */
 session_start();
 
@@ -32,6 +35,7 @@ try {
 
 // ==================== LẤY THAM SỐ LỌC ====================
 $filter_khoa = isset($_GET['MaKhoa']) ? intval($_GET['MaKhoa']) : 0;
+$filter_metric = $_GET['metric'] ?? 'all';
 
 // Xác định tuần hiện tại (T2 - CN)
 $today = new DateTime();
@@ -63,6 +67,13 @@ try {
     $stmt = $pdo->query("SELECT MaKhoa, TenKhoa FROM khoa WHERE TrangThai = 'HOAT_DONG' ORDER BY TenKhoa");
     $ds_khoa = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
+    // Đếm số giường cho từng khoa để hiển thị ở sidebar
+    $map_bed_count = [];
+    $stmt_map = $pdo->query("SELECT p.MaKhoa, COUNT(g.MaGiuong) as so_giuong FROM giuong g JOIN phong p ON g.MaPhong = p.MaPhong GROUP BY p.MaKhoa");
+    while ($row = $stmt_map->fetch(PDO::FETCH_ASSOC)) {
+        $map_bed_count[$row['MaKhoa']] = $row['so_giuong'];
+    }
+
     $ten_khoa_hien_tai = 'Tất cả khoa';
     if ($filter_khoa > 0) {
         foreach ($ds_khoa as $k) {
@@ -81,6 +92,11 @@ try {
 
     foreach ($ds_khoa as $khoa) {
         $ma = $khoa['MaKhoa'];
+
+        // 🔧 NẾU ĐANG LỌC 1 KHOA CỤ THỂ VÀ KHOA HIỆN TẠI KHÔNG KHỚP -> BỎ QUA
+        if ($filter_khoa > 0 && $ma != $filter_khoa) {
+            continue;
+        }
 
         // Tổng giường
         $stmt = $pdo->prepare("SELECT COUNT(*) FROM giuong g JOIN phong p ON g.MaPhong = p.MaPhong WHERE p.MaKhoa = ?");
@@ -210,23 +226,24 @@ if (isset($_GET['export']) && $_GET['export'] === 'excel') {
   /* ============ TOÀN CỤC ============ */
   table {
     border-collapse: collapse;
-    font-family: 'Calibri', Arial, sans-serif;
-    font-size: 11pt;
+    font-family: 'Times New Roman', Times, serif;
+    font-size: 12pt;
     mso-displayed-decimal-separator: ",";
     mso-displayed-thousand-separator: ".";
   }
   td, th {
     padding: 6px 8px;
     vertical-align: middle;
+    font-family: 'Times New Roman', Times, serif;
   }
   /* ============ HEADER BỆNH VIỆN ============ */
   .hospital {
-    font-size: 12pt; font-weight: bold; color: #005A9E;
+    font-size: 13pt; font-weight: bold; color: #005A9E;
     text-align: center; background: #F5F8FC; height: 30px;
     letter-spacing: 0.3px; vertical-align: middle;
   }
   .hospital-sub {
-    font-size: 10.5pt; font-style: italic; color: #555;
+    font-size: 11.5pt; font-style: italic; color: #555;
     text-align: center; background: #F8FBFF; height: 24px;
     vertical-align: middle;
   }
@@ -237,29 +254,29 @@ if (isset($_GET['export']) && $_GET['export'] === 'excel') {
     letter-spacing: 0.5px; vertical-align: middle;
   }
   .title-sub {
-    font-size: 10.5pt; font-style: italic; color: #333;
+    font-size: 12pt; font-style: italic; color: #333;
     background: #DCEAFA; text-align: center; height: 28px; vertical-align: middle;
   }
   .title-info {
-    font-size: 9.5pt; color: #555;
+    font-size: 11pt; color: #555;
     background: #F5F8FC; text-align: center; height: 24px; vertical-align: middle;
   }
   /* ============ SECTION HEADER ============ */
   .section-header {
-    font-size: 12pt; font-weight: bold; color: #FFFFFF;
+    font-size: 13pt; font-weight: bold; color: #FFFFFF;
     background: #0078D4; text-align: left; height: 32px;
     padding-left: 12px; vertical-align: middle; border: 1px solid #005A9E;
   }
   /* ============ TABLE HEADER ============ */
   .th {
-    font-size: 10.5pt; font-weight: bold; color: #FFFFFF;
+    font-size: 12pt; font-weight: bold; color: #FFFFFF;
     background: #2E75B6; text-align: center; height: 36px;
     vertical-align: middle; border: 1px solid #1F4E79; white-space: nowrap;
   }
   .th-left { text-align: left; padding-left: 10px; }
   /* ============ DỮ LIỆU ============ */
   .td {
-    font-size: 11pt; color: #1B1B1B; background: #FFFFFF;
+    font-size: 12pt; color: #1B1B1B; background: #FFFFFF;
     border: 1px solid #D0D7E2; vertical-align: middle; height: 26px;
   }
   .td-stt {
@@ -313,12 +330,12 @@ if (isset($_GET['export']) && $_GET['export'] === 'excel') {
   .stat-label {
     background: #DCEAFA; color: #005A9E; font-weight: 600;
     text-align: left; padding-left: 12px;
-    border: 1px solid #B4C7DD; height: 26px;
+    border: 1px solid #B4C7DD; height: 26px; font-size: 12pt;
   }
   .stat-val {
     background: #FFFFFF; color: #1B1B1B;
     font-weight: bold; text-align: left; padding-left: 12px;
-    border: 1px solid #D0D7E2; height: 26px; font-size: 11.5pt;
+    border: 1px solid #D0D7E2; height: 26px; font-size: 12.5pt;
   }
   .stat-val.blue  { color: #0078D4; }
   .stat-val.green { color: #107C10; }
@@ -326,7 +343,7 @@ if (isset($_GET['export']) && $_GET['export'] === 'excel') {
 
   /* ============ FOOTER ============ */
   .footer-note {
-    font-size: 9.5pt; font-style: italic; color: #777;
+    font-size: 11pt; font-style: italic; color: #777;
     text-align: right; padding-right: 12px;
     height: 24px; background: #F5F8FC;
   }
@@ -388,7 +405,7 @@ if (isset($_GET['export']) && $_GET['export'] === 'excel') {
   </tr>
   <tr>
     <td colspan="3" class="stat-label">Tổng số khoa đang hoạt động</td>
-    <td colspan="6" class="stat-val blue"><?php echo count($ds_khoa); ?></td>
+    <td colspan="6" class="stat-val blue"><?php echo count($stats_by_khoa); ?></td>
   </tr>
   <tr>
     <td colspan="3" class="stat-label">Tổng số giường</td>
@@ -546,45 +563,45 @@ if (isset($_GET['export']) && $_GET['export'] === 'pdf') {
             * { box-sizing: border-box; }
             body {
                 font-family: 'Times New Roman', Times, serif;
-                font-size: 11.5pt;
+                font-size: 12.5pt;
                 color: #000;
                 margin: 0;
                 padding: 10px 15px;
                 background: #fff;
             }
             .header { text-align: center; margin-bottom: 12px; }
-            .hospital { font-size: 12pt; font-weight: bold; text-transform: uppercase; }
-            .hospital-sub { font-size: 11pt; font-style: italic; margin-top: 2px; }
-            .title { font-size: 18pt; font-weight: bold; margin: 14px 0 6px; text-transform: uppercase; text-align: center; }
-            .subtitle { font-size: 11pt; font-style: italic; margin-bottom: 14px; text-align: center; }
+            .hospital { font-size: 14pt; font-weight: bold; text-transform: uppercase; }
+            .hospital-sub { font-size: 12pt; font-style: italic; margin-top: 2px; }
+            .title { font-size: 20pt; font-weight: bold; margin: 14px 0 6px; text-transform: uppercase; text-align: center; }
+            .subtitle { font-size: 12pt; font-style: italic; margin-bottom: 14px; text-align: center; }
 
             .section-title {
-                font-size: 12.5pt; font-weight: bold; color: #005a9e;
+                font-size: 14pt; font-weight: bold; color: #005a9e;
                 margin: 16px 0 8px; padding: 6px 10px;
                 background: #e8f3fc; border-left: 4px solid #0078d4;
                 text-transform: uppercase;
             }
             .section-title:first-of-type { margin-top: 0; }
 
-            table { width: 100%; border-collapse: collapse; margin-bottom: 12px; }
-            th, td { border: 1px solid #333; padding: 5px 6px; font-size: 10.5pt; vertical-align: middle; }
+            table { width: 100%; border-collapse: collapse; margin-bottom: 12px; font-family: 'Times New Roman', Times, serif; }
+            th, td { border: 1px solid #333; padding: 5px 6px; font-size: 12pt; vertical-align: middle; font-family: 'Times New Roman', Times, serif; }
             th {
                 background: #d9e8f5; font-weight: bold;
-                text-align: center; text-transform: uppercase; font-size: 10pt;
+                text-align: center; text-transform: uppercase; font-size: 11.5pt;
             }
             td.center { text-align: center; }
             tr.total-row td { background: #f0f0f0; font-weight: bold; }
             .in-val { color: #107c10; font-weight: bold; }
             .out-val { color: #c42b1c; font-weight: bold; }
-            small { font-size: 9.5pt; color: #555; }
+            small { font-size: 10.5pt; color: #555; }
 
             .summary-cards {
                 display: grid; grid-template-columns: repeat(4, 1fr);
                 gap: 8px; margin-bottom: 12px;
             }
             .summary-card { border: 1px solid #999; padding: 10px 12px; background: #f9f9f9; }
-            .summary-card .lbl { font-size: 10pt; color: #555; margin-bottom: 4px; }
-            .summary-card .val { font-size: 17pt; font-weight: bold; }
+            .summary-card .lbl { font-size: 11pt; color: #555; margin-bottom: 4px; }
+            .summary-card .val { font-size: 18pt; font-weight: bold; }
             .val.blue { color: #0078d4; }
             .val.green { color: #107c10; }
             .val.red { color: #c42b1c; }
@@ -592,11 +609,11 @@ if (isset($_GET['export']) && $_GET['export'] === 'pdf') {
 
             .footer {
                 margin-top: 24px; display: flex;
-                justify-content: space-between; font-size: 11pt;
+                justify-content: space-between; font-size: 12pt;
             }
             .sign-area { text-align: center; min-width: 220px; }
             .sign-area .role { font-weight: bold; text-transform: uppercase; margin-bottom: 4px; }
-            .sign-area .hint { font-style: italic; color: #666; font-size: 10pt; }
+            .sign-area .hint { font-style: italic; color: #666; font-size: 11pt; }
             .sign-area .space { height: 70px; }
 
             .toolbar-print {
@@ -654,7 +671,7 @@ if (isset($_GET['export']) && $_GET['export'] === 'pdf') {
     <div class="summary-cards">
         <div class="summary-card">
             <div class="lbl">Tổng số khoa</div>
-            <div class="val gray"><?php echo count($ds_khoa); ?></div>
+            <div class="val gray"><?php echo count($stats_by_khoa); ?></div>
         </div>
         <div class="summary-card">
             <div class="lbl">Tổng số giường</div>
@@ -681,7 +698,7 @@ if (isset($_GET['export']) && $_GET['export'] === 'pdf') {
         </div>
         <div class="summary-card">
             <div class="lbl">Ngày nằm TB</div>
-            <div class="val gray"><?php echo number_format($ngay_nam_tb_all, 1, ',', '.'); ?> <span style="font-size:11pt;">ngày</span></div>
+            <div class="val gray"><?php echo number_format($ngay_nam_tb_all, 1, ',', '.'); ?> <span style="font-size:12pt;">ngày</span></div>
         </div>
         <div class="summary-card">
             <div class="lbl">Luân chuyển TB</div>
@@ -784,6 +801,12 @@ if (isset($_GET['export']) && $_GET['export'] === 'pdf') {
     <?php
     exit;
 }
+
+// ==================== LOGIC ẨN/HIỆN CỘT DỰA VÀO FILTER METRIC ====================
+$hide_occ = ($filter_metric != 'all' && $filter_metric != 'cong_suat') ? 'display:none;' : '';
+$hide_inout = ($filter_metric != 'all' && $filter_metric != 'in_out') ? 'display:none;' : '';
+$hide_los = ($filter_metric != 'all' && $filter_metric != 'ngay_nam') ? 'display:none;' : '';
+$hide_turnover = ($filter_metric != 'all' && $filter_metric != 'luan_chuyen') ? 'display:none;' : '';
 ?>
 <!DOCTYPE html>
 <html lang="vi">
@@ -840,16 +863,16 @@ if (isset($_GET['export']) && $_GET['export'] === 'pdf') {
         <div class="side-title">Khoa</div>
         <ul class="tree">
           <li class="<?php echo $filter_khoa == 0 ? 'active' : ''; ?>">
-            <a href="bienDongKhoa.php?from=<?php echo $from_date; ?>&to=<?php echo $to_date; ?>" style="text-decoration:none;color:inherit;display:flex;justify-content:space-between;width:100%;">
+            <a href="bienDongKhoa.php?from=<?php echo $from_date; ?>&to=<?php echo $to_date; ?>&metric=<?php echo $filter_metric; ?>" style="text-decoration:none;color:inherit;display:flex;justify-content:space-between;width:100%;">
               <span>Tất cả khoa</span>
               <span class="count"><?php echo count($ds_khoa); ?></span>
             </a>
           </li>
-          <?php foreach ($stats_by_khoa as $s): ?>
-            <li class="<?php echo $filter_khoa == $s['MaKhoa'] ? 'active' : ''; ?>">
-              <a href="bienDongKhoa.php?MaKhoa=<?php echo $s['MaKhoa']; ?>&from=<?php echo $from_date; ?>&to=<?php echo $to_date; ?>" style="text-decoration:none;color:inherit;display:flex;justify-content:space-between;width:100%;">
-                <span><?php echo htmlspecialchars($s['TenKhoa']); ?></span>
-                <span class="count"><?php echo $s['TongGiuong']; ?></span>
+          <?php foreach ($ds_khoa as $k): ?>
+            <li class="<?php echo $filter_khoa == $k['MaKhoa'] ? 'active' : ''; ?>">
+              <a href="bienDongKhoa.php?MaKhoa=<?php echo $k['MaKhoa']; ?>&from=<?php echo $from_date; ?>&to=<?php echo $to_date; ?>&metric=<?php echo $filter_metric; ?>" style="text-decoration:none;color:inherit;display:flex;justify-content:space-between;width:100%;">
+                <span><?php echo htmlspecialchars($k['TenKhoa']); ?></span>
+                <span class="count"><?php echo $map_bed_count[$k['MaKhoa']] ?? 0; ?></span>
               </a>
             </li>
           <?php endforeach; ?>
@@ -859,11 +882,31 @@ if (isset($_GET['export']) && $_GET['export'] === 'pdf') {
       <div class="sidebar-section">
         <div class="side-title">Chỉ số theo dõi</div>
         <ul class="tree metric-tree">
-          <li class="active"><span class="metric-dot metric-all"></span><span>Tất cả chỉ số</span></li>
-          <li><span class="metric-dot metric-occupancy"></span><span>Công suất giường</span></li>
-          <li><span class="metric-dot metric-inout"></span><span>Ra vào viện</span></li>
-          <li><span class="metric-dot metric-los"></span><span>Ngày nằm TB</span></li>
-          <li><span class="metric-dot metric-turnover"></span><span>Luân chuyển</span></li>
+          <li class="<?php echo $filter_metric == 'all' ? 'active' : ''; ?>">
+            <a href="?<?php echo http_build_query(array_merge($_GET, ['metric' => 'all'])); ?>" style="text-decoration:none;color:inherit;display:flex;gap:8px;align-items:center;">
+              <span class="metric-dot metric-all"></span><span>Tất cả chỉ số</span>
+            </a>
+          </li>
+          <li class="<?php echo $filter_metric == 'cong_suat' ? 'active' : ''; ?>">
+            <a href="?<?php echo http_build_query(array_merge($_GET, ['metric' => 'cong_suat'])); ?>" style="text-decoration:none;color:inherit;display:flex;gap:8px;align-items:center;">
+              <span class="metric-dot metric-occupancy"></span><span>Công suất giường</span>
+            </a>
+          </li>
+          <li class="<?php echo $filter_metric == 'in_out' ? 'active' : ''; ?>">
+            <a href="?<?php echo http_build_query(array_merge($_GET, ['metric' => 'in_out'])); ?>" style="text-decoration:none;color:inherit;display:flex;gap:8px;align-items:center;">
+              <span class="metric-dot metric-inout"></span><span>Ra vào viện</span>
+            </a>
+          </li>
+          <li class="<?php echo $filter_metric == 'ngay_nam' ? 'active' : ''; ?>">
+            <a href="?<?php echo http_build_query(array_merge($_GET, ['metric' => 'ngay_nam'])); ?>" style="text-decoration:none;color:inherit;display:flex;gap:8px;align-items:center;">
+              <span class="metric-dot metric-los"></span><span>Ngày nằm TB</span>
+            </a>
+          </li>
+          <li class="<?php echo $filter_metric == 'luan_chuyen' ? 'active' : ''; ?>">
+            <a href="?<?php echo http_build_query(array_merge($_GET, ['metric' => 'luan_chuyen'])); ?>" style="text-decoration:none;color:inherit;display:flex;gap:8px;align-items:center;">
+              <span class="metric-dot metric-turnover"></span><span>Luân chuyển</span>
+            </a>
+          </li>
         </ul>
       </div>
 
@@ -883,14 +926,14 @@ if (isset($_GET['export']) && $_GET['export'] === 'pdf') {
           <div class="page-subtitle"><?php echo htmlspecialchars($ten_khoa_hien_tai); ?> · Tuần <?php echo $week_number; ?>/<?php echo $year; ?> · <?php echo $display_range; ?></div>
         </div>
         <div class="head-tools">
-          <a class="icon-action" href="?from=<?php echo date('Y-m-d', strtotime($from_date . ' -7 days')); ?>&to=<?php echo date('Y-m-d', strtotime($to_date . ' -7 days')); ?><?php echo $filter_khoa ? '&MaKhoa=' . $filter_khoa : ''; ?>" title="Kỳ trước">
+          <a class="icon-action" href="?from=<?php echo date('Y-m-d', strtotime($from_date . ' -7 days')); ?>&to=<?php echo date('Y-m-d', strtotime($to_date . ' -7 days')); ?><?php echo $filter_khoa ? '&MaKhoa=' . $filter_khoa : ''; ?>&metric=<?php echo $filter_metric; ?>" title="Kỳ trước">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 18 9 12 15 6"/></svg>
           </a>
           <button class="date-pill">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
             <?php echo $display_range; ?>
           </button>
-          <a class="icon-action" href="?from=<?php echo date('Y-m-d', strtotime($from_date . ' +7 days')); ?>&to=<?php echo date('Y-m-d', strtotime($to_date . ' +7 days')); ?><?php echo $filter_khoa ? '&MaKhoa=' . $filter_khoa : ''; ?>" title="Kỳ sau">
+          <a class="icon-action" href="?from=<?php echo date('Y-m-d', strtotime($from_date . ' +7 days')); ?>&to=<?php echo date('Y-m-d', strtotime($to_date . ' +7 days')); ?><?php echo $filter_khoa ? '&MaKhoa=' . $filter_khoa : ''; ?>&metric=<?php echo $filter_metric; ?>" title="Kỳ sau">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
           </a>
           <a class="btn-today" href="bienDongKhoa.php" style="text-decoration:none;color:inherit;">
@@ -922,11 +965,12 @@ if (isset($_GET['export']) && $_GET['export'] === 'pdf') {
         </div>
         <div class="filter-group">
           <label>Nhóm chỉ số</label>
-          <select>
-            <option>Công suất giường</option>
-            <option>Ra vào viện</option>
-            <option>Ngày nằm trung bình</option>
-            <option>Tất cả chỉ số</option>
+          <select name="metric">
+            <option value="all" <?php echo $filter_metric == 'all' ? 'selected' : ''; ?>>Tất cả chỉ số</option>
+            <option value="cong_suat" <?php echo $filter_metric == 'cong_suat' ? 'selected' : ''; ?>>Công suất giường</option>
+            <option value="in_out" <?php echo $filter_metric == 'in_out' ? 'selected' : ''; ?>>Ra vào viện</option>
+            <option value="ngay_nam" <?php echo $filter_metric == 'ngay_nam' ? 'selected' : ''; ?>>Ngày nằm trung bình</option>
+            <option value="luan_chuyen" <?php echo $filter_metric == 'luan_chuyen' ? 'selected' : ''; ?>>Luân chuyển</option>
           </select>
         </div>
         <button type="submit" class="btn btn-primary">
@@ -945,10 +989,10 @@ if (isset($_GET['export']) && $_GET['export'] === 'pdf') {
 
       <div class="quick-filters">
         <span class="quick-label">So sánh với:</span>
-        <button class="quick-chip">Tuần trước</button>
-        <button class="quick-chip active">Tháng trước</button>
-        <button class="quick-chip">Quý trước</button>
-        <button class="quick-chip">Cùng kỳ năm trước</button>
+        <button class="quick-chip" data-quick="tuan_truoc">Tuần trước</button>
+        <button class="quick-chip" data-quick="thang_truoc">Tháng trước</button>
+        <button class="quick-chip" data-quick="quy_truoc">Quý trước</button>
+        <button class="quick-chip" data-quick="cung_ky">Cùng kỳ năm trước</button>
       </div>
 
       <div class="stats">
@@ -956,7 +1000,7 @@ if (isset($_GET['export']) && $_GET['export'] === 'pdf') {
           <div class="stat-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 21h18"/><path d="M5 21V7l7-4 7 4v14"/><path d="M9 21v-6h6v6"/></svg></div>
           <div class="stat-content">
             <div class="lbl">Tổng số khoa</div>
-            <div class="val"><?php echo count($ds_khoa); ?></div>
+            <div class="val"><?php echo count($stats_by_khoa); ?></div>
             <div class="sub">Đang hoạt động</div>
           </div>
         </div>
@@ -965,7 +1009,7 @@ if (isset($_GET['export']) && $_GET['export'] === 'pdf') {
           <div class="stat-content">
             <div class="lbl">Tổng số giường</div>
             <div class="val"><?php echo $total_beds_all; ?></div>
-            <div class="sub">Trên <?php echo count($ds_khoa); ?> khoa</div>
+            <div class="sub">Trên <?php echo count($stats_by_khoa); ?> khoa</div>
           </div>
         </div>
         <div class="stat occupancy">
@@ -973,7 +1017,7 @@ if (isset($_GET['export']) && $_GET['export'] === 'pdf') {
           <div class="stat-content">
             <div class="lbl">Công suất TB</div>
             <div class="val"><?php echo number_format($cong_suat_tb, 1, ',', '.'); ?>%</div>
-            <div class="sub">Trung bình toàn viện</div>
+            <div class="sub">Trung bình <?php echo $filter_khoa > 0 ? 'khoa' : 'toàn viện'; ?></div>
           </div>
         </div>
         <div class="stat changes">
@@ -986,7 +1030,8 @@ if (isset($_GET['export']) && $_GET['export'] === 'pdf') {
         </div>
       </div>
 
-      <!-- So sánh công suất các khoa -->
+      <!-- So sánh công suất các khoa (Chỉ hiện khi xem tất cả khoa) -->
+      <?php if ($filter_khoa == 0): ?>
       <div class="chart-panel">
         <div class="chart-head">
           <h3>
@@ -1031,6 +1076,7 @@ if (isset($_GET['export']) && $_GET['export'] === 'pdf') {
           </div>
         </div>
       </div>
+      <?php endif; ?>
 
       <!-- Bảng chi tiết -->
       <div class="table-panel">
@@ -1047,11 +1093,11 @@ if (isset($_GET['export']) && $_GET['export'] === 'pdf') {
                 <th style="width:200px">Khoa</th>
                 <th style="text-align:center">Tổng giường</th>
                 <th style="text-align:center">Đang dùng</th>
-                <th style="text-align:center">Công suất</th>
-                <th style="text-align:center">Nhập viện</th>
-                <th style="text-align:center">Xuất viện</th>
-                <th style="text-align:center">Ngày nằm TB</th>
-                <th style="text-align:center">Luân chuyển</th>
+                <th style="text-align:center; <?php echo $hide_occ; ?>">Công suất</th>
+                <th style="text-align:center; <?php echo $hide_inout; ?>">Nhập viện</th>
+                <th style="text-align:center; <?php echo $hide_inout; ?>">Xuất viện</th>
+                <th style="text-align:center; <?php echo $hide_los; ?>">Ngày nằm TB</th>
+                <th style="text-align:center; <?php echo $hide_turnover; ?>">Luân chuyển</th>
                 <th style="width:100px"></th>
               </tr>
             </thead>
@@ -1074,16 +1120,16 @@ if (isset($_GET['export']) && $_GET['export'] === 'pdf') {
                 </td>
                 <td class="num-cell"><?php echo $s['TongGiuong']; ?></td>
                 <td class="num-cell"><strong><?php echo $s['DangDung']; ?></strong></td>
-                <td>
+                <td style="<?php echo $hide_occ; ?>">
                   <div class="occupancy-cell">
                     <div class="occ-bar"><div class="occ-fill <?php echo $level; ?>" style="width: <?php echo $occ; ?>%"></div></div>
                     <span class="occ-val <?php echo $level; ?>"><?php echo number_format($s['CongSuat'], 1, ',', '.'); ?>%</span>
                   </div>
                 </td>
-                <td class="num-cell"><span class="in-val">+ <?php echo $s['NhapVien']; ?></span></td>
-                <td class="num-cell"><span class="out-val">− <?php echo $s['XuatVien']; ?></span></td>
-                <td class="num-cell"><?php echo number_format($s['NgayNamTB'], 1, ',', '.'); ?> <small>ngày</small></td>
-                <td class="num-cell"><span class="turnover-val"><?php echo number_format($s['LuanChuyen'], 1, ',', '.'); ?></span></td>
+                <td class="num-cell" style="<?php echo $hide_inout; ?>"><span class="in-val">+ <?php echo $s['NhapVien']; ?></span></td>
+                <td class="num-cell" style="<?php echo $hide_inout; ?>"><span class="out-val">− <?php echo $s['XuatVien']; ?></span></td>
+                <td class="num-cell" style="<?php echo $hide_los; ?>"><?php echo number_format($s['NgayNamTB'], 1, ',', '.'); ?> <small>ngày</small></td>
+                <td class="num-cell" style="<?php echo $hide_turnover; ?>"><span class="turnover-val"><?php echo number_format($s['LuanChuyen'], 1, ',', '.'); ?></span></td>
                 <td>
                   <button class="row-action" title="Xem chi tiết">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7z"/></svg>
@@ -1097,16 +1143,16 @@ if (isset($_GET['export']) && $_GET['export'] === 'pdf') {
                 <td><strong>Tổng cộng / Trung bình</strong></td>
                 <td class="num-cell"><strong><?php echo $total_beds_all; ?></strong></td>
                 <td class="num-cell"><strong><?php echo $total_used_all; ?></strong></td>
-                <td>
+                <td style="<?php echo $hide_occ; ?>">
                   <div class="occupancy-cell">
                     <div class="occ-bar"><div class="occ-fill total" style="width: <?php echo $cong_suat_tb; ?>%"></div></div>
                     <span class="occ-val total"><strong><?php echo number_format($cong_suat_tb, 1, ',', '.'); ?>%</strong></span>
                   </div>
                 </td>
-                <td class="num-cell"><span class="in-val"><strong>+ <?php echo $total_in_all; ?></strong></span></td>
-                <td class="num-cell"><span class="out-val"><strong>− <?php echo $total_out_all; ?></strong></span></td>
-                <td class="num-cell"><strong><?php echo number_format($ngay_nam_tb_all, 1, ',', '.'); ?></strong> <small>ngày</small></td>
-                <td class="num-cell"><strong><?php echo number_format($luan_chuyen_all, 1, ',', '.'); ?></strong></td>
+                <td class="num-cell" style="<?php echo $hide_inout; ?>"><span class="in-val"><strong>+ <?php echo $total_in_all; ?></strong></span></td>
+                <td class="num-cell" style="<?php echo $hide_inout; ?>"><span class="out-val"><strong>− <?php echo $total_out_all; ?></strong></span></td>
+                <td class="num-cell" style="<?php echo $hide_los; ?>"><strong><?php echo number_format($ngay_nam_tb_all, 1, ',', '.'); ?></strong> <small>ngày</small></td>
+                <td class="num-cell" style="<?php echo $hide_turnover; ?>"><strong><?php echo number_format($luan_chuyen_all, 1, ',', '.'); ?></strong></td>
                 <td></td>
               </tr>
             </tfoot>
@@ -1114,8 +1160,9 @@ if (isset($_GET['export']) && $_GET['export'] === 'pdf') {
         </div>
       </div>
 
-      <!-- Info panels -->
+      <!-- Info panels (Chỉ hiện xếp hạng khi xem tất cả khoa) -->
       <div class="info-panels">
+        <?php if ($filter_khoa == 0): ?>
         <div class="info-panel">
           <div class="info-head">
             <h3>
@@ -1143,6 +1190,7 @@ if (isset($_GET['export']) && $_GET['export'] === 'pdf') {
             <?php $rank++; endforeach; ?>
           </div>
         </div>
+        <?php endif; ?>
 
         <div class="info-panel">
           <div class="info-head">
@@ -1169,7 +1217,7 @@ if (isset($_GET['export']) && $_GET['export'] === 'pdf') {
             </div>
             <?php endif; ?>
 
-            <?php if ($khoa_thap): ?>
+            <?php if ($khoa_thap && $khoa_thap['CongSuat'] < 75): ?>
             <div class="alert-item info">
               <strong>Đề xuất điều phối:</strong> <?php echo htmlspecialchars($khoa_thap['TenKhoa']); ?> còn <strong><?php echo $khoa_thap['TongGiuong'] - $khoa_thap['DangDung']; ?>/<?php echo $khoa_thap['TongGiuong']; ?> giường trống</strong> (<?php echo number_format($khoa_thap['CongSuat'], 1, ',', '.'); ?>% công suất). Có thể tiếp nhận bệnh nhân từ khoa khác.
             </div>
@@ -1191,7 +1239,7 @@ if (isset($_GET['export']) && $_GET['export'] === 'pdf') {
 
   <footer class="statusbar">
     <div class="sb-item"><span class="sb-dot"></span> Sẵn sàng</div>
-    <div class="sb-item">Tuần: <strong><?php echo $week_number; ?>/<?php echo $year; ?></strong> · Khoa: <strong><?php echo count($ds_khoa); ?></strong> · Công suất TB: <strong><?php echo number_format($cong_suat_tb, 1, ',', '.'); ?>%</strong></div>
+    <div class="sb-item">Tuần: <strong><?php echo $week_number; ?>/<?php echo $year; ?></strong> · Khoa: <strong><?php echo $ten_khoa_hien_tai; ?></strong> · Công suất TB: <strong><?php echo number_format($cong_suat_tb, 1, ',', '.'); ?>%</strong></div>
     <div class="spacer"></div>
     <div class="sb-item">NV: <?php echo htmlspecialchars($ho_ten_nv); ?> — <?php echo htmlspecialchars($vai_tro_nv); ?></div>
     <div class="sb-item"><?php echo date('d/m/Y H:i'); ?></div>
@@ -1200,25 +1248,57 @@ if (isset($_GET['export']) && $_GET['export'] === 'pdf') {
 </div>
 
 <script>
-document.querySelectorAll('.tree:not(.metric-tree) li').forEach(function (item) {
-  item.addEventListener('click', function () {
-    var parent = this.closest('.tree');
-    parent.querySelectorAll('li').forEach(function (i) { i.classList.remove('active'); });
-    this.classList.add('active');
-  });
-});
-document.querySelectorAll('.metric-tree li').forEach(function (item) {
-  item.addEventListener('click', function () {
-    document.querySelectorAll('.metric-tree li').forEach(function (i) { i.classList.remove('active'); });
-    this.classList.add('active');
-  });
-});
 document.querySelectorAll('.quick-chip').forEach(function (chip) {
-  chip.addEventListener('click', function () {
-    document.querySelectorAll('.quick-chip').forEach(function (c) { c.classList.remove('active'); });
-    this.classList.add('active');
-  });
+    chip.addEventListener('click', function () {
+        document.querySelectorAll('.quick-chip').forEach(function (c) { c.classList.remove('active'); });
+        this.classList.add('active');
+        
+        var type = this.getAttribute('data-quick');
+        if (!type) return;
+        
+        var url = new URL(window.location.href);
+        var today = new Date();
+        var from = new Date();
+        var to = new Date();
+        
+        if (type === 'tuan_truoc') {
+            var day = today.getDay() || 7; 
+            from.setDate(today.getDate() - day - 6); 
+            to.setDate(today.getDate() - day);
+        } else if (type === 'thang_truoc') {
+            from = new Date(today.getFullYear(), today.getMonth() - 1, 1);
+            to = new Date(today.getFullYear(), today.getMonth(), 0);
+        } else if (type === 'quy_truoc') {
+            var currentQuarter = Math.floor(today.getMonth() / 3);
+            var prevQuarter = currentQuarter - 1;
+            var year = today.getFullYear();
+            if (prevQuarter < 0) {
+                prevQuarter = 3;
+                year--;
+            }
+            from = new Date(year, prevQuarter * 3, 1);
+            to = new Date(year, (prevQuarter + 1) * 3, 0);
+        } else if (type === 'cung_ky') {
+            var curFrom = new Date(url.searchParams.get('from') || today);
+            var curTo = new Date(url.searchParams.get('to') || today);
+            curFrom.setFullYear(curFrom.getFullYear() - 1);
+            curTo.setFullYear(curTo.getFullYear() - 1);
+            from = curFrom;
+            to = curTo;
+        }
+        
+        url.searchParams.set('from', formatDate(from));
+        url.searchParams.set('to', formatDate(to));
+        window.location.href = url.toString();
+    });
 });
+
+function formatDate(d) {
+    var m = d.getMonth() + 1;
+    var day = d.getDate();
+    return d.getFullYear() + '-' + (m < 10 ? '0' : '') + m + '-' + (day < 10 ? '0' : '') + day;
+}
+
 document.querySelectorAll('.hbar-row').forEach(function (row) {
   row.addEventListener('click', function () {
     var deptName = this.querySelector('.dept-name').textContent;

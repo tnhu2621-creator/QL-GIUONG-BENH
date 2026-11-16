@@ -6,6 +6,7 @@
  * ------------------------------------------------------------
  * 🔧 SỬA: Đọc tên + địa chỉ bệnh viện từ bảng CAU_HINH
  *        (đồng bộ với trang Cấu hình hệ thống)
+ * 🔧 SỬA LẦN 2: Đổi font chữ xuất Excel và In/PDF thành Times New Roman
  * ============================================================
  */
 require_once __DIR__ . '/../config/auth.php';
@@ -192,18 +193,19 @@ if (isset($_GET['export']) && $_GET['export'] === 'excel') {
 </xml>
 <![endif]-->
 <style>
-  table { border-collapse: collapse; font-family: 'Calibri', Arial, sans-serif; font-size: 11pt; }
-  td, th { padding: 6px 8px; vertical-align: middle; }
-  /* 🔧 HEADER BỆNH VIỆN */
-  .hospital { font-size: 12pt; font-weight: bold; color: #005A9E; text-align: center; background: #F5F8FC; height: 30px; }
-  .hospital-sub { font-size: 10.5pt; font-style: italic; color: #555; text-align: center; background: #F8FBFF; height: 24px; }
+  /* 🔧 ĐỔI FONT CHỮ THÀNH TIMES NEW ROMAN */
+  table { border-collapse: collapse; font-family: 'Times New Roman', Times, serif; font-size: 12pt; }
+  td, th { padding: 6px 8px; vertical-align: middle; font-family: 'Times New Roman', Times, serif; }
+  
+  .hospital { font-size: 13pt; font-weight: bold; color: #005A9E; text-align: center; background: #F5F8FC; height: 30px; }
+  .hospital-sub { font-size: 11.5pt; font-style: italic; color: #555; text-align: center; background: #F8FBFF; height: 24px; }
   .title-main { font-size: 16pt; font-weight: bold; color: #FFF; background: #0078D4; text-align: center; height: 40px; }
-  .title-sub { font-size: 10.5pt; font-style: italic; color: #333; background: #E1EFFA; text-align: center; height: 28px; }
-  .title-info { font-size: 9.5pt; color: #555; background: #F5F8FC; text-align: center; height: 24px; }
-  .section-header { font-size: 12pt; font-weight: bold; color: #FFF; background: #2E75B6; text-align: left; height: 32px; padding-left: 12px; border: 1px solid #1F4E79; }
-  .th { font-size: 10.5pt; font-weight: bold; color: #FFF; background: #2E75B6; text-align: center; height: 36px; border: 1px solid #1F4E79; white-space: nowrap; }
+  .title-sub { font-size: 12pt; font-style: italic; color: #333; background: #E1EFFA; text-align: center; height: 28px; }
+  .title-info { font-size: 11pt; color: #555; background: #F5F8FC; text-align: center; height: 24px; }
+  .section-header { font-size: 13pt; font-weight: bold; color: #FFF; background: #2E75B6; text-align: left; height: 32px; padding-left: 12px; border: 1px solid #1F4E79; }
+  .th { font-size: 12pt; font-weight: bold; color: #FFF; background: #2E75B6; text-align: center; height: 36px; border: 1px solid #1F4E79; white-space: nowrap; }
   .th-left { text-align: left; padding-left: 10px; }
-  .td { font-size: 11pt; color: #1B1B1B; background: #FFF; border: 1px solid #D0D7E2; height: 26px; }
+  .td { font-size: 12pt; color: #1B1B1B; background: #FFF; border: 1px solid #D0D7E2; height: 26px; }
   .td-stt { text-align: center; background: #F5F8FC; font-weight: 600; color: #005A9E; width: 44px; }
   .td-center { text-align: center; }
   .td-time { mso-number-format:"\@"; text-align: center; }
@@ -212,9 +214,9 @@ if (isset($_GET['export']) && $_GET['export'] === 'excel') {
   .row-even .td-stt { background: #EDF4FB; }
   .lv-in  { background: #C6EFCE !important; color: #006100; font-weight: bold; text-align: center; }
   .lv-out { background: #FCE4E4 !important; color: #A8231A; font-weight: bold; text-align: center; }
-  .stat-label { background: #DCEAFA; color: #005A9E; font-weight: 600; text-align: left; padding-left: 12px; border: 1px solid #B4C7DD; height: 26px; }
-  .stat-val { background: #FFF; color: #1B1B1B; font-weight: bold; text-align: left; padding-left: 12px; border: 1px solid #D0D7E2; height: 26px; font-size: 11.5pt; }
-  .footer-note { font-size: 9.5pt; font-style: italic; color: #777; text-align: right; padding-right: 12px; height: 24px; background: #F5F8FC; }
+  .stat-label { background: #DCEAFA; color: #005A9E; font-weight: 600; text-align: left; padding-left: 12px; border: 1px solid #B4C7DD; height: 26px; font-size: 12pt; }
+  .stat-val { background: #FFF; color: #1B1B1B; font-weight: bold; text-align: left; padding-left: 12px; border: 1px solid #D0D7E2; height: 26px; font-size: 12.5pt; }
+  .footer-note { font-size: 11pt; font-style: italic; color: #777; text-align: right; padding-right: 12px; height: 24px; background: #F5F8FC; }
   .spacer { height: 12px; background: #FFF; }
 </style>
 </head>
@@ -303,18 +305,19 @@ if (isset($_GET['export']) && $_GET['export'] === 'print') {
 <style>
   @page { size: A4 landscape; margin: 12mm 10mm; }
   * { box-sizing: border-box; }
+  /* 🔧 ĐỔI FONT CHỮ THÀNH TIMES NEW ROMAN */
   body {
     font-family: 'Times New Roman', Times, serif;
-    font-size: 11.5pt; color: #000; margin: 0; padding: 10px 15px; background: #fff;
+    font-size: 13px; color: #000; margin: 0; padding: 10px 15px; background: #fff;
   }
   .header { text-align: center; margin-bottom: 12px; }
-  .hospital { font-size: 12pt; font-weight: bold; text-transform: uppercase; }
-  .hospital-sub { font-size: 11pt; font-style: italic; margin-top: 2px; }
-  .title { font-size: 18pt; font-weight: bold; margin: 14px 0 6px; text-transform: uppercase; text-align: center; color: #005a9e; }
-  .subtitle { font-size: 11pt; font-style: italic; margin-bottom: 14px; text-align: center; }
+  .hospital { font-size: 14px; font-weight: bold; text-transform: uppercase; }
+  .hospital-sub { font-size: 13px; font-style: italic; margin-top: 2px; }
+  .title { font-size: 20px; font-weight: bold; margin: 14px 0 6px; text-transform: uppercase; text-align: center; color: #005a9e; }
+  .subtitle { font-size: 13px; font-style: italic; margin-bottom: 14px; text-align: center; }
   table { width: 100%; border-collapse: collapse; margin-bottom: 12px; }
-  th, td { border: 1px solid #333; padding: 5px 6px; font-size: 10.5pt; vertical-align: middle; }
-  th { background: #d9e8f5; font-weight: bold; text-align: center; text-transform: uppercase; font-size: 10pt; }
+  th, td { border: 1px solid #333; padding: 5px 6px; font-size: 12.5px; vertical-align: middle; }
+  th { background: #d9e8f5; font-weight: bold; text-align: center; text-transform: uppercase; font-size: 12px; }
   td.center { text-align: center; }
   .stt { text-align: center; width: 40px; }
   .time { text-align: center; width: 140px; }
@@ -323,10 +326,10 @@ if (isset($_GET['export']) && $_GET['export'] === 'print') {
   .ip { text-align: center; width: 100px; }
   .status-ok { color: #107c10; font-weight: bold; text-align: center; }
   .status-fail { color: #a8231a; font-weight: bold; text-align: center; }
-  .footer { margin-top: 24px; display: flex; justify-content: space-between; font-size: 11pt; }
+  .footer { margin-top: 24px; display: flex; justify-content: space-between; font-size: 13px; }
   .sign-area { text-align: center; min-width: 220px; }
   .sign-area .role { font-weight: bold; text-transform: uppercase; margin-bottom: 4px; }
-  .sign-area .hint { font-style: italic; color: #666; font-size: 10pt; }
+  .sign-area .hint { font-style: italic; color: #666; font-size: 11px; }
   .sign-area .space { height: 70px; }
   .toolbar-print {
     position: fixed; top: 16px; right: 16px;

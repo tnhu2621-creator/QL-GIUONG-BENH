@@ -2,7 +2,8 @@
 /**
  * CẢNH BÁO QUÁ TẢI GIƯỜNG
  * 🔧 SỬA: Đọc tên + địa chỉ bệnh viện từ bảng CAU_HINH
- *        (đồng bộ với trang Cấu hình hệ thống)
+ * 🔧 SỬA LẦN 2: Áp dụng font Times New Roman cho cả file xuất Excel và PDF
+ * 🔧 SỬA LẦN 3: Thêm chức năng lọc số liệu theo khoảng thời gian (Từ ngày - Đến ngày)
  */
 session_start();
 
@@ -67,6 +68,26 @@ if (isset($_GET['reset_thresholds'])) {
     exit;
 }
 
+// ==================== XỬ LÝ LỌC KHOẢNG THỜI GIAN ====================
+$tu_ngay = isset($_GET['tu_ngay']) ? $_GET['tu_ngay'] : date('Y-m-d');
+$den_ngay = isset($_GET['den_ngay']) ? $_GET['den_ngay'] : date('Y-m-d');
+
+// Validate định dạng ngày
+if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $tu_ngay)) $tu_ngay = date('Y-m-d');
+if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $den_ngay)) $den_ngay = date('Y-m-d');
+
+// Đảm bảo Từ ngày <= Đến ngày
+if (strtotime($tu_ngay) > strtotime($den_ngay)) {
+    $tmp = $tu_ngay;
+    $tu_ngay = $den_ngay;
+    $den_ngay = $tmp;
+}
+
+$is_history = ($den_ngay !== date('Y-m-d') || $tu_ngay !== date('Y-m-d'));
+
+$time_start = $tu_ngay . ' 00:00:00';
+$time_end   = $den_ngay . ' 23:59:59';
+
 // ==================== HÀM PHÂN LOẠI MỨC ĐỘ ====================
 function getWarningLevel($occ) {
     $t_d = $GLOBALS['threshold_danger']  ?? 90;
@@ -111,21 +132,36 @@ try {
     foreach ($ds_khoa_raw as $k) {
         $ma_khoa = $k['MaKhoa'];
 
+        // Tổng giường luôn tính theo hiện trạng cơ sở vật chất
         $stmt = $pdo->prepare("SELECT COUNT(*) FROM giuong g JOIN phong p ON g.MaPhong = p.MaPhong WHERE p.MaKhoa = ?");
         $stmt->execute([$ma_khoa]);
         $tong_giuong = intval($stmt->fetchColumn());
 
-        $stmt = $pdo->prepare("SELECT COUNT(*) FROM giuong g JOIN phong p ON g.MaPhong = p.MaPhong WHERE p.MaKhoa = ? AND g.TrangThai = 'DANG_DIEU_TRI'");
-        $stmt->execute([$ma_khoa]);
+        // Đếm số giường đang sử dụng TRONG KHOẢNG THỜI GIAN (dựa vào lịch sử phan_giuong)
+        $sql_dang_dung = "
+            SELECT COUNT(DISTINCT pg.MaGiuong)
+            FROM phan_giuong pg
+            JOIN giuong g ON pg.MaGiuong = g.MaGiuong
+            JOIN phong p ON g.MaPhong = p.MaPhong
+            WHERE p.MaKhoa = ?
+              AND pg.ThoiGianNhanGiuong <= ?
+              AND (pg.ThoiGianTraGiuong >= ? OR pg.ThoiGianTraGiuong IS NULL)
+        ";
+        $stmt = $pdo->prepare($sql_dang_dung);
+        $stmt->execute([$ma_khoa, $time_end, $time_start]);
         $dang_dung = intval($stmt->fetchColumn());
 
-        $stmt = $pdo->prepare("SELECT COUNT(*) FROM giuong g JOIN phong p ON g.MaPhong = p.MaPhong WHERE p.MaKhoa = ? AND g.TrangThai = 'TRONG'");
-        $stmt->execute([$ma_khoa]);
-        $giuong_trong = intval($stmt->fetchColumn());
+        // Giường trống tại thời điểm lọc
+        $giuong_trong = max(0, $tong_giuong - $dang_dung);
 
-        $stmt = $pdo->prepare("SELECT COUNT(*) FROM tiep_nhan_noi_tru WHERE MaKhoa = ? AND TrangThai = 'CHO_PHAN_GIUONG'");
-        $stmt->execute([$ma_khoa]);
-        $cho_vao = intval($stmt->fetchColumn());
+        // Số bệnh nhân chờ vào (chỉ chính xác cho ngày hiện tại)
+        if (!$is_history) {
+            $stmt = $pdo->prepare("SELECT COUNT(*) FROM tiep_nhan_noi_tru WHERE MaKhoa = ? AND TrangThai = 'CHO_PHAN_GIUONG'");
+            $stmt->execute([$ma_khoa]);
+            $cho_vao = intval($stmt->fetchColumn());
+        } else {
+            $cho_vao = 0; // Không thể thống kê chính xác số chờ trong quá khứ
+        }
 
         $stmt = $pdo->prepare("SELECT t.TenTang FROM phong p 
                                LEFT JOIN tang t ON p.MaTang = t.MaTang 
@@ -178,11 +214,17 @@ try {
     die("Lỗi truy vấn CSDL: " . $e->getMessage());
 }
 
+// Định dạng chuỗi hiển thị khoảng thời gian
+$chuoi_thoi_gian = date('d/m/Y', strtotime($tu_ngay));
+if ($tu_ngay !== $den_ngay) {
+    $chuoi_thoi_gian .= ' - ' . date('d/m/Y', strtotime($den_ngay));
+}
+
 // ==================== XỬ LÝ XUẤT EXCEL ====================
 if (isset($_GET['export']) && $_GET['export'] === 'excel') {
     if (ob_get_level()) ob_end_clean();
 
-    $filename = 'CanhBaoQuaTaiGiuong_' . date('Ymd_His') . '.xls';
+    $filename = 'CanhBaoQuaTaiGiuong_' . $tu_ngay . '_den_' . $den_ngay . '_' . date('His') . '.xls';
     header('Content-Type: application/vnd.ms-excel; charset=utf-8');
     header('Content-Disposition: attachment; filename="' . $filename . '"');
     header('Cache-Control: max-age=0');
@@ -213,17 +255,18 @@ if (isset($_GET['export']) && $_GET['export'] === 'excel') {
 </xml>
 <![endif]-->
 <style>
-  table { border-collapse: collapse; font-family: 'Calibri', Arial, sans-serif; font-size: 11pt; }
-  td, th { padding: 6px 8px; vertical-align: middle; }
-  .hospital { font-size: 12pt; font-weight: bold; color: #005A9E; text-align: center; background: #F5F8FC; height: 30px; }
-  .hospital-sub { font-size: 10.5pt; font-style: italic; color: #555; text-align: center; background: #F8FBFF; height: 24px; }
+  table { border-collapse: collapse; font-family: 'Times New Roman', Times, serif; font-size: 12pt; }
+  td, th { padding: 6px 8px; vertical-align: middle; font-family: 'Times New Roman', Times, serif; }
+  
+  .hospital { font-size: 13pt; font-weight: bold; color: #005A9E; text-align: center; background: #F5F8FC; height: 30px; }
+  .hospital-sub { font-size: 11.5pt; font-style: italic; color: #555; text-align: center; background: #F8FBFF; height: 24px; }
   .title-main { font-size: 16pt; font-weight: bold; color: #FFF; background: #C42B1C; text-align: center; height: 40px; }
-  .title-sub { font-size: 10.5pt; font-style: italic; color: #333; background: #FDE7E5; text-align: center; height: 28px; }
-  .title-info { font-size: 9.5pt; color: #555; background: #F5F8FC; text-align: center; height: 24px; }
-  .section-header { font-size: 12pt; font-weight: bold; color: #FFF; background: #0078D4; text-align: left; height: 32px; padding-left: 12px; border: 1px solid #005A9E; }
-  .th { font-size: 10.5pt; font-weight: bold; color: #FFF; background: #2E75B6; text-align: center; height: 36px; border: 1px solid #1F4E79; white-space: nowrap; }
+  .title-sub { font-size: 12pt; font-style: italic; color: #333; background: #FDE7E5; text-align: center; height: 28px; }
+  .title-info { font-size: 11pt; color: #555; background: #F5F8FC; text-align: center; height: 24px; }
+  .section-header { font-size: 13pt; font-weight: bold; color: #FFF; background: #0078D4; text-align: left; height: 32px; padding-left: 12px; border: 1px solid #005A9E; }
+  .th { font-size: 12pt; font-weight: bold; color: #FFF; background: #2E75B6; text-align: center; height: 36px; border: 1px solid #1F4E79; white-space: nowrap; }
   .th-left { text-align: left; padding-left: 10px; }
-  .td { font-size: 11pt; color: #1B1B1B; background: #FFF; border: 1px solid #D0D7E2; height: 26px; }
+  .td { font-size: 12pt; color: #1B1B1B; background: #FFF; border: 1px solid #D0D7E2; height: 26px; }
   .td-stt { text-align: center; background: #F5F8FC; font-weight: 600; color: #005A9E; width: 44px; }
   .td-center { text-align: center; }
   .td-num { text-align: center; }
@@ -235,12 +278,12 @@ if (isset($_GET['export']) && $_GET['export'] === 'excel') {
   .lv-warning { background: #FFF2CC !important; color: #7A5107; font-weight: bold; text-align: center; }
   .lv-note    { background: #DDEBF7 !important; color: #1F4E79; font-weight: bold; text-align: center; }
   .lv-safe    { background: #C6EFCE !important; color: #006100; font-weight: bold; text-align: center; }
-  .stat-label { background: #DCEAFA; color: #005A9E; font-weight: 600; text-align: left; padding-left: 12px; border: 1px solid #B4C7DD; height: 26px; }
-  .stat-val { background: #FFF; color: #1B1B1B; font-weight: bold; text-align: left; padding-left: 12px; border: 1px solid #D0D7E2; height: 26px; font-size: 11.5pt; }
+  .stat-label { background: #DCEAFA; color: #005A9E; font-weight: 600; text-align: left; padding-left: 12px; border: 1px solid #B4C7DD; height: 26px; font-size: 12pt; }
+  .stat-val { background: #FFF; color: #1B1B1B; font-weight: bold; text-align: left; padding-left: 12px; border: 1px solid #D0D7E2; height: 26px; font-size: 12.5pt; }
   .stat-val.red { color: #C42B1C; }
   .stat-val.green { color: #107C10; }
   .stat-val.blue { color: #0078D4; }
-  .footer-note { font-size: 9.5pt; font-style: italic; color: #777; text-align: right; padding-right: 12px; height: 24px; background: #F5F8FC; }
+  .footer-note { font-size: 11pt; font-style: italic; color: #777; text-align: right; padding-right: 12px; height: 24px; background: #F5F8FC; }
   .spacer { height: 12px; background: #FFF; }
 </style>
 </head>
@@ -251,7 +294,6 @@ if (isset($_GET['export']) && $_GET['export'] === 'excel') {
     <col width="100"><col width="90"><col width="120"><col width="130">
   </colgroup>
 
-  <!-- 🔧 HEADER ĐỘNG: TÊN BỆNH VIỆN TỪ CAU_HINH -->
   <tr>
     <td colspan="8" class="hospital"><?php echo htmlspecialchars($ten_benh_vien); ?></td>
   </tr>
@@ -263,27 +305,28 @@ if (isset($_GET['export']) && $_GET['export'] === 'excel') {
 
   <tr><td colspan="8" class="title-main">CẢNH BÁO QUÁ TẢI GIƯỜNG</td></tr>
   <tr><td colspan="8" class="title-sub">
-    Toàn viện · <?php echo count($ds_khoa); ?> khoa · Cập nhật lúc <?php echo date('d/m/Y H:i'); ?>
+    Thời gian: <strong><?php echo $chuoi_thoi_gian; ?></strong>
+    · Toàn viện · <?php echo count($ds_khoa); ?> khoa
     · Ngưỡng: <?php echo $threshold_danger; ?>/<?php echo $threshold_warning; ?>/<?php echo $threshold_note; ?>%
   </td></tr>
   <tr><td colspan="8" class="title-info">
-    Người lập: <b><?php echo htmlspecialchars($ho_ten_nv); ?></b>
+    Người lập: <b><?php echo htmlspecialchars($ho_ten_nv); ?></b> — Xuất lúc: <?php echo date('d/m/Y H:i'); ?>
   </td></tr>
   <tr><td colspan="8" class="spacer"></td></tr>
 
-  <!-- I. TỔNG QUAN -->
   <tr><td colspan="8" class="section-header">📊 I. TỔNG QUAN TOÀN VIỆN</td></tr>
   <tr><td colspan="3" class="stat-label">Tổng số giường</td><td colspan="5" class="stat-val blue"><?php echo $tong_giuong_all; ?></td></tr>
   <tr><td colspan="3" class="stat-label">Đang sử dụng</td><td colspan="5" class="stat-val"><?php echo $tong_dang_dung_all; ?> (<?php echo number_format($cong_suat_all, 1, ',', '.'); ?>%)</td></tr>
   <tr><td colspan="3" class="stat-label">Giường trống</td><td colspan="5" class="stat-val green"><?php echo $tong_giuong_trong_all; ?></td></tr>
+  <?php if (!$is_history): ?>
   <tr><td colspan="3" class="stat-label">Bệnh nhân chờ vào</td><td colspan="5" class="stat-val red"><?php echo $tong_cho_vao_all; ?></td></tr>
+  <?php endif; ?>
   <tr><td colspan="3" class="stat-label">Khoa có cảnh báo</td><td colspan="5" class="stat-val red">
     <?php echo $so_khoa_canh_bao; ?> / <?php echo count($ds_khoa); ?>
     (<?php echo $so_khoa_danger; ?> nguy hiểm · <?php echo $so_khoa_warning; ?> cảnh báo)
   </td></tr>
   <tr><td colspan="8" class="spacer"></td></tr>
 
-  <!-- II. CHI TIẾT -->
   <tr><td colspan="8" class="section-header">📋 II. CHI TIẾT TÌNH TRẠNG THEO KHOA</td></tr>
   <tr>
     <th class="th">STT</th>
@@ -373,17 +416,17 @@ if (isset($_GET['export']) && $_GET['export'] === 'pdf') {
 <style>
   @page { size: A4 portrait; margin: 12mm 12mm; }
   * { box-sizing: border-box; }
-  body { font-family: 'Times New Roman', Times, serif; font-size: 12pt; color: #000; margin: 0; padding: 10px 15px; background: #fff; }
+  body { font-family: 'Times New Roman', Times, serif; font-size: 13px; color: #000; margin: 0; padding: 10px 15px; background: #fff; }
   .header { text-align: center; margin-bottom: 12px; }
-  .hospital { font-size: 12pt; font-weight: bold; text-transform: uppercase; }
-  .hospital-sub { font-size: 11pt; font-style: italic; margin-top: 2px; }
-  .title { font-size: 18pt; font-weight: bold; margin: 14px 0 6px; text-transform: uppercase; text-align: center; color: #A8231A; }
-  .subtitle { font-size: 11pt; font-style: italic; margin-bottom: 14px; text-align: center; }
-  .section-title { font-size: 12.5pt; font-weight: bold; color: #005a9e; margin: 16px 0 8px; padding: 6px 10px; background: #e8f3fc; border-left: 4px solid #0078d4; text-transform: uppercase; }
+  .hospital { font-size: 15px; font-weight: bold; text-transform: uppercase; }
+  .hospital-sub { font-size: 13px; font-style: italic; margin-top: 2px; }
+  .title { font-size: 20px; font-weight: bold; margin: 14px 0 6px; text-transform: uppercase; text-align: center; color: #A8231A; }
+  .subtitle { font-size: 13px; font-style: italic; margin-bottom: 14px; text-align: center; }
+  .section-title { font-size: 14px; font-weight: bold; color: #005a9e; margin: 16px 0 8px; padding: 6px 10px; background: #e8f3fc; border-left: 4px solid #0078d4; text-transform: uppercase; }
   .section-title:first-of-type { margin-top: 0; }
-  table { width: 100%; border-collapse: collapse; margin-bottom: 12px; }
-  th, td { border: 1px solid #333; padding: 5px 6px; font-size: 10.5pt; vertical-align: middle; }
-  th { background: #d9e8f5; font-weight: bold; text-align: center; text-transform: uppercase; font-size: 10pt; }
+  table { width: 100%; border-collapse: collapse; margin-bottom: 12px; font-family: 'Times New Roman', Times, serif; }
+  th, td { border: 1px solid #333; padding: 5px 6px; font-size: 12px; vertical-align: middle; font-family: 'Times New Roman', Times, serif; }
+  th { background: #d9e8f5; font-weight: bold; text-align: center; text-transform: uppercase; font-size: 11.5px; }
   td.center { text-align: center; }
   tr.total-row td { background: #f0f0f0; font-weight: bold; }
   .lv-danger  { background: #FCE4E4; color: #A8231A; font-weight: bold; }
@@ -392,16 +435,16 @@ if (isset($_GET['export']) && $_GET['export'] === 'pdf') {
   .lv-safe    { background: #C6EFCE; color: #006100; font-weight: bold; }
   .summary-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px; }
   .summary-card { border: 1px solid #999; padding: 10px 12px; background: #f9f9f9; }
-  .summary-card .lbl { font-size: 10pt; color: #555; margin-bottom: 4px; }
-  .summary-card .val { font-size: 16pt; font-weight: bold; }
+  .summary-card .lbl { font-size: 11.5px; color: #555; margin-bottom: 4px; }
+  .summary-card .val { font-size: 18px; font-weight: bold; }
   .val.blue { color: #0078d4; } .val.green { color: #107c10; }
   .val.red { color: #c42b1c; } .val.gray { color: #333; }
-  .alert-banner-print { padding: 10px 14px; margin-bottom: 12px; background: #FCE4E4; border: 1px solid #C42B1C; border-left: 4px solid #C42B1C; color: #A8231A; font-size: 11pt; line-height: 1.5; }
+  .alert-banner-print { padding: 10px 14px; margin-bottom: 12px; background: #FCE4E4; border: 1px solid #C42B1C; border-left: 4px solid #C42B1C; color: #A8231A; font-size: 12.5px; line-height: 1.5; }
   .alert-banner-print strong { color: #8b1a12; }
-  .footer { margin-top: 24px; display: flex; justify-content: space-between; font-size: 11pt; }
+  .footer { margin-top: 24px; display: flex; justify-content: space-between; font-size: 13px; }
   .sign-area { text-align: center; min-width: 220px; }
   .sign-area .role { font-weight: bold; text-transform: uppercase; margin-bottom: 4px; }
-  .sign-area .hint { font-style: italic; color: #666; font-size: 10pt; }
+  .sign-area .hint { font-style: italic; color: #666; font-size: 11.5px; }
   .sign-area .space { height: 70px; }
   .toolbar-print { position: fixed; top: 16px; right: 16px; background: #fff; border: 1px solid #ccc; border-radius: 8px; padding: 10px 14px; box-shadow: 0 4px 16px rgba(0,0,0,.15); z-index: 9999; font-family: Arial, sans-serif; }
   .toolbar-print button { padding: 8px 14px; margin-right: 6px; border: 0; border-radius: 6px; font-size: 13px; font-weight: 600; cursor: pointer; color: #fff; background: #C42B1C; }
@@ -419,7 +462,6 @@ if (isset($_GET['export']) && $_GET['export'] === 'pdf') {
 </div>
 
 <div class="header">
-  <!-- 🔧 ĐỌC TỪ CAU_HINH -->
   <div class="hospital"><?php echo htmlspecialchars($ten_benh_vien); ?></div>
   <?php if ($dia_chi_bv !== ''): ?>
     <div class="hospital-sub"><?php echo htmlspecialchars($dia_chi_bv); ?></div>
@@ -429,7 +471,8 @@ if (isset($_GET['export']) && $_GET['export'] === 'pdf') {
 
 <div class="title">⚠️ Cảnh báo quá tải giường</div>
 <div class="subtitle">
-  Toàn viện — <?php echo count($ds_khoa); ?> khoa — Ngày lập: <?php echo date('d/m/Y H:i'); ?>
+  Thời gian: <strong><?php echo $chuoi_thoi_gian; ?></strong>
+  — Toàn viện — <?php echo count($ds_khoa); ?> khoa
   — Ngưỡng cảnh báo: <?php echo $threshold_danger; ?>/<?php echo $threshold_warning; ?>/<?php echo $threshold_note; ?>%
 </div>
 
@@ -444,7 +487,7 @@ if (isset($_GET['export']) && $_GET['export'] === 'pdf') {
 <div class="section-title">I. Tổng quan toàn viện</div>
 <div class="summary-cards">
   <div class="summary-card"><div class="lbl">Tổng số giường</div><div class="val blue"><?php echo $tong_giuong_all; ?></div></div>
-  <div class="summary-card"><div class="lbl">Đang sử dụng</div><div class="val gray"><?php echo $tong_dang_dung_all; ?> <span style="font-size:11pt;">(<?php echo number_format($cong_suat_all, 1, ',', '.'); ?>%)</span></div></div>
+  <div class="summary-card"><div class="lbl">Đang sử dụng</div><div class="val gray"><?php echo $tong_dang_dung_all; ?> <span style="font-size:12px;">(<?php echo number_format($cong_suat_all, 1, ',', '.'); ?>%)</span></div></div>
   <div class="summary-card"><div class="lbl">Giường trống</div><div class="val green"><?php echo $tong_giuong_trong_all; ?></div></div>
   <div class="summary-card"><div class="lbl">Bệnh nhân chờ vào</div><div class="val red"><?php echo $tong_cho_vao_all; ?></div></div>
   <div class="summary-card"><div class="lbl">Khoa nguy hiểm</div><div class="val red"><?php echo $so_khoa_danger; ?></div></div>
@@ -554,8 +597,66 @@ if (isset($_GET['export']) && $_GET['export'] === 'pdf') {
 <link rel="stylesheet" href="../css/canhBaoQuaTaiGiuong.css">
 <script src="../js/menu-loader.js" defer></script>
 
-<!-- ============ INLINE FIX: MODAL CÀI ĐẶT NGƯỠNG ============ -->
 <style>
+/* Bổ sung CSS cho thanh lọc khoảng thời gian */
+.date-filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: #fff;
+  padding: 10px 16px;
+  border-radius: 8px;
+  border: 1px solid #e5e7eb;
+  margin-bottom: 16px;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.05);
+  flex-wrap: wrap;
+}
+.date-filter-bar label {
+  font-size: 13px;
+  font-weight: 600;
+  color: #374151;
+  margin: 0;
+}
+.date-filter-bar input[type="date"] {
+  padding: 6px 12px;
+  border: 1px solid #d1d5db;
+  border-radius: 6px;
+  font-family: inherit;
+  font-size: 13px;
+  color: #1b1b1b;
+  outline: none;
+}
+.date-filter-bar input[type="date"]:focus {
+  border-color: #0078d4;
+  box-shadow: 0 0 0 3px rgba(0,120,212,.15);
+}
+.date-filter-bar button {
+  padding: 6px 16px;
+  background: #0078d4;
+  color: #fff;
+  border: 0;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.date-filter-bar button:hover {
+  background: #0067c0;
+}
+.date-filter-bar .history-badge {
+  margin-left: auto;
+  font-size: 12px;
+  color: #b45309;
+  background: #fef3c7;
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 /* Modal khung chính — căn giữa, không bị SVG phình */
 dialog#thresholdModal {
   position: fixed !important;
@@ -581,7 +682,6 @@ dialog#thresholdModal::backdrop {
   backdrop-filter: blur(3px) !important;
 }
 
-/* ⚠️ CHẶN MỌI SVG PHÌNH TO — quan trọng nhất */
 dialog#thresholdModal svg {
   width: 18px !important;
   height: 18px !important;
@@ -857,13 +957,14 @@ dialog#thresholdModal .btn-threshold-primary:hover {
       Cài đặt ngưỡng
     </button>
     <div class="tsep"></div>
-    <a class="tbtn" href="?export=excel">
+    <!-- Thêm tham số khoảng ngày vào link xuất file -->
+    <a class="tbtn" href="?export=excel&tu_ngay=<?php echo $tu_ngay; ?>&den_ngay=<?php echo $den_ngay; ?>">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
         <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>
       </svg>
       Xuất Excel
     </a>
-    <a class="tbtn" href="?export=pdf" target="_blank">
+    <a class="tbtn" href="?export=pdf&tu_ngay=<?php echo $tu_ngay; ?>&den_ngay=<?php echo $den_ngay; ?>" target="_blank">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
         <polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/>
       </svg>
@@ -923,6 +1024,24 @@ dialog#thresholdModal .btn-threshold-primary:hover {
           </button>
         </div>
       </div>
+
+      <!-- THÊM THANH LỌC KHOẢNG THỜI GIAN -->
+      <form method="GET" class="date-filter-bar">
+        <label for="tu_ngay">📅 Từ ngày:</label>
+        <input type="date" id="tu_ngay" name="tu_ngay" value="<?php echo $tu_ngay; ?>" max="<?php echo date('Y-m-d'); ?>">
+        
+        <label for="den_ngay" style="margin-left: 8px;">Đến ngày:</label>
+        <input type="date" id="den_ngay" name="den_ngay" value="<?php echo $den_ngay; ?>" max="<?php echo date('Y-m-d'); ?>">
+        
+        <button type="submit">Lọc dữ liệu</button>
+        
+        <?php if ($is_history): ?>
+          <div class="history-badge">
+            ⏳ Đang xem: <?php echo $chuoi_thoi_gian; ?>
+            <a href="canhBaoQuaTaiGiuong.php" style="margin-left: 8px; color: #b45309; text-decoration: underline;">Về hôm nay</a>
+          </div>
+        <?php endif; ?>
+      </form>
 
       <?php if (isset($_GET['saved'])): ?>
         <div style="margin-bottom:16px;padding:12px 16px;font-size:13px;border-radius:6px;color:#0b6a0b;background:#e3f4e3;border:1px solid #c8e6c8;">
@@ -997,7 +1116,7 @@ dialog#thresholdModal .btn-threshold-primary:hover {
             return in_array($k['Level'], ['danger', 'warning', 'note']);
         });
         if (empty($warning_cards)): ?>
-            <p style="padding: 20px; text-align: center; color: #666;">Tất cả các khoa đều ở mức bình thường.</p>
+            <p style="padding: 20px; text-align: center; color: #666;">Tất cả các khoa đều ở mức bình thường trong khoảng thời gian <?php echo $chuoi_thoi_gian; ?>.</p>
         <?php else: ?>
             <?php foreach ($warning_cards as $k): 
                 $level = $k['Level'];
@@ -1078,8 +1197,8 @@ dialog#thresholdModal .btn-threshold-primary:hover {
                   <span><?php echo $warning_msg; ?></span>
                 </div>
                 <div class="warning-actions">
-                  <?php if ($level == 'danger' || $level == 'warning'): ?>
-                  <button class="btn-action <?php echo $level; ?>">
+                  <?php if (($level == 'danger' || $level == 'warning') && !$is_history): ?>
+                  <button class="btn-action <?php echo $level; ?>" onclick="window.location.href='chuyengiuong.php'">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
                     Điều phối
                   </button>
@@ -1099,7 +1218,7 @@ dialog#thresholdModal .btn-threshold-primary:hover {
         <div class="table-head">
           <h3>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="9" y1="21" x2="9" y2="9"/></svg>
-            Tổng hợp tình trạng giường toàn viện
+            Tổng hợp tình trạng giường toàn viện (<?php echo $chuoi_thoi_gian; ?>)
           </h3>
           <div class="head-tools">
             <button class="filter-mini active" data-filter="all">Tất cả</button>
@@ -1263,7 +1382,12 @@ dialog#thresholdModal .btn-threshold-primary:hover {
 
   <footer class="statusbar">
     <div class="sb-item"><span class="sb-dot"></span> Sẵn sàng</div>
-    <div class="sb-item">Toàn viện: <strong><?php echo number_format($cong_suat_all, 1, ',', '.'); ?>%</strong> · Cảnh báo: <strong><?php echo $so_khoa_canh_bao; ?></strong> khoa · Nguy hiểm: <strong><?php echo $so_khoa_danger; ?></strong> khoa</div>
+    <div class="sb-item">
+      Xem: <strong><?php echo $chuoi_thoi_gian; ?></strong> · 
+      Toàn viện: <strong><?php echo number_format($cong_suat_all, 1, ',', '.'); ?>%</strong> · 
+      Cảnh báo: <strong><?php echo $so_khoa_canh_bao; ?></strong> khoa · 
+      Nguy hiểm: <strong><?php echo $so_khoa_danger; ?></strong> khoa
+    </div>
     <div class="spacer"></div>
     <div class="sb-item">NV: <?php echo htmlspecialchars($ho_ten_nv); ?> — <?php echo htmlspecialchars($vai_tro_nv); ?></div>
     <div class="sb-item"><?php echo date('d/m/Y H:i'); ?></div>
@@ -1381,7 +1505,7 @@ document.getElementById('btn-refresh').addEventListener('click', function () {
   setTimeout(function () {
     svg.style.animation = '';
     btn.style.pointerEvents = '';
-    window.location.reload();
+    window.location.href = 'canhBaoQuaTaiGiuong.php?tu_ngay=<?php echo $tu_ngay; ?>&den_ngay=<?php echo $den_ngay; ?>';
   }, 800);
 });
 
@@ -1455,8 +1579,10 @@ var style = document.createElement('style');
 style.textContent = '@keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }';
 document.head.appendChild(style);
 
-// Auto refresh 5 phút
+// Auto refresh 5 phút (chỉ tự động khi xem ngày hiện tại)
+<?php if (!$is_history): ?>
 setTimeout(function() { window.location.reload(); }, 5 * 60 * 1000);
+<?php endif; ?>
 </script>
 
 </body>

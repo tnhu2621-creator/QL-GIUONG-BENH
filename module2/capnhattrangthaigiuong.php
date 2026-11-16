@@ -5,6 +5,8 @@
  * 🔧 ĐÃ SỬA LẦN 2: Lọc giường theo Khoa của tài khoản đăng nhập
  * 🔧 ĐÃ SỬA LẦN 3: Đồng bộ hệ thống xác thực với quanlydanhmuc.php 
  *                 để menu được gọi ra đúng cách
+ * 🔧 ĐÃ SỬA LẦN 4: Thêm thanh lọc theo Khoa và Phòng (Cascading Filter)
+ * 🔧 ĐÃ SỬA LẦN 5: Chặn cập nhật trạng thái nếu giường đang có bệnh nhân (DANG_DIEU_TRI)
  */
 
 // ==================== XÁC THỰC & KẾT NỐI CSDL (ĐỒNG BỘ VỚI QUANLYDANHMUC) ====================
@@ -90,6 +92,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['btn_luu'])) {
             $error_message = "Vui lòng chọn trạng thái mới.";
         } else {
             try {
+                // 🔧 KIỂM TRA BẢO MẬT: Trạng thái hiện tại có đang là DANG_DIEU_TRI không?
+                $st_chk = $pdo->prepare("SELECT TrangThai FROM giuong WHERE MaGiuong = ?");
+                $st_chk->execute([$ma_giuong_post]);
+                $current_status = $st_chk->fetchColumn();
+
+                if ($current_status === 'DANG_DIEU_TRI') {
+                    throw new Exception("Không thể thay đổi trạng thái giường khi đang có bệnh nhân điều trị. Vui lòng làm thủ tục xuất viện trước.");
+                }
+
                 // 🔧 Kiểm tra bảo mật: giường phải thuộc khoa được phép
                 if (!$is_admin && !empty($allowed_khoa)) {
                     $st = $pdo->prepare("
@@ -253,7 +264,36 @@ function getBedStatusClass($tt) {
         </div>
       </div>
 
+      <!-- 🔧 BẮT ĐẦU THÊM MỚI: THANH LỌC KHOA VÀ PHÒNG -->
+      <?php if ($ma_giuong === 0): // Chỉ hiển thị thanh lọc khi ở màn hình danh sách ?>
+      <div class="filter-bar" style="display: flex; flex-wrap: wrap; gap: 15px; margin-bottom: 20px; background: #fff; padding: 12px 15px; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); align-items: center;">
+        <div class="filter-group" style="display: flex; align-items: center; gap: 8px;">
+          <label for="filter-khoa" style="font-weight: 600; font-size: 13px; color: #333;">Lọc theo Khoa:</label>
+          <select id="filter-khoa" class="form-control" style="padding: 6px 12px; border: 1px solid #ccc; border-radius: 4px; outline: none; min-width: 200px; font-size: 13px;">
+            <option value="">-- Tất cả các khoa --</option>
+            <?php foreach ($tree as $khoa): ?>
+              <option value="<?php echo $khoa['MaKhoa']; ?>"><?php echo htmlspecialchars($khoa['TenKhoa']); ?></option>
+            <?php endforeach; ?>
+          </select>
+        </div>
+
+        <div class="filter-group" style="display: flex; align-items: center; gap: 8px;">
+          <label for="filter-phong" style="font-weight: 600; font-size: 13px; color: #333;">Lọc theo Phòng:</label>
+          <select id="filter-phong" class="form-control" style="padding: 6px 12px; border: 1px solid #ccc; border-radius: 4px; outline: none; min-width: 200px; font-size: 13px;" disabled>
+            <option value="">-- Chọn Khoa trước --</option>
+          </select>
+        </div>
+        
+        <button type="button" id="btn-reset-filter" style="padding: 6px 12px; background: #f0f0f0; border: 1px solid #ccc; border-radius: 4px; cursor: pointer; font-weight: 600; font-size: 13px; color: #333; transition: 0.2s;">Hủy lọc</button>
+      </div>
+      <?php endif; ?>
+      <!-- 🔧 KẾT THÚC THÊM MỚI -->
+
       <?php if ($ma_giuong > 0 && $giuong): ?>
+        <?php 
+        // 🔧 KIỂM TRA TRẠNG THÁI ĐỂ VÔ HIỆU HÓA FORM NẾU ĐANG ĐIỀU TRỊ
+        $is_dang_dieu_tri = ($giuong['TrangThai'] === 'DANG_DIEU_TRI');
+        ?>
         <div class="modal-overlay">
           <div class="modal">
             <form method="POST" action="capnhattrangthaigiuong.php?MaGiuong=<?php echo $ma_giuong; ?>">
@@ -270,7 +310,7 @@ function getBedStatusClass($tt) {
                 <input type="text" value="<?php echo htmlspecialchars($giuong['TrangThai']); ?>" disabled>
 
                 <label>Trạng thái mới <span style="color:#c42b1c;">*</span></label>
-                <select name="newStatus" required <?php echo !$co_quyen_sua ? 'disabled' : ''; ?>>
+                <select name="newStatus" required <?php echo (!$co_quyen_sua || $is_dang_dieu_tri) ? 'disabled' : ''; ?>>
                   <option value="">-- Chọn trạng thái --</option>
                   <option value="TRONG" <?php echo $giuong['TrangThai'] == 'TRONG' ? 'selected' : ''; ?>>Giường trống</option>
                   <option value="DANG_DIEU_TRI" <?php echo $giuong['TrangThai'] == 'DANG_DIEU_TRI' ? 'selected' : ''; ?>>Đang có bệnh nhân</option>
@@ -279,17 +319,21 @@ function getBedStatusClass($tt) {
                 </select>
 
                 <label>Ghi chú (nếu có)</label>
-                <textarea name="note" rows="3" placeholder="Nhập lý do thay đổi..." <?php echo !$co_quyen_sua ? 'disabled' : ''; ?>></textarea>
+                <textarea name="note" rows="3" placeholder="Nhập lý do thay đổi..." <?php echo (!$co_quyen_sua || $is_dang_dieu_tri) ? 'disabled' : ''; ?>></textarea>
 
                 <?php if (!$co_quyen_sua): ?>
                   <div style="margin-top:12px;padding:10px;background:#fef4e5;border:1px solid #f5d9a5;border-radius:6px;font-size:12px;color:#a86b00;">
                     ⚠️ Bạn chỉ có quyền <strong>xem</strong>. Không thể thay đổi trạng thái giường.
                   </div>
+                <?php elseif ($is_dang_dieu_tri): ?>
+                  <div style="margin-top:12px;padding:10px;background:#fef4e5;border:1px solid #f5d9a5;border-radius:6px;font-size:12px;color:#a86b00;">
+                    ⚠️ Giường đang có bệnh nhân điều trị. Không thể thay đổi trạng thái thủ công. Vui lòng thực hiện <strong>Xuất viện</strong> cho bệnh nhân trước.
+                  </div>
                 <?php endif; ?>
               </div>
               <div class="modal-footer">
                 <a href="capnhattrangthaigiuong.php" class="btn-cancel">Hủy</a>
-                <?php if ($co_quyen_sua): ?>
+                <?php if ($co_quyen_sua && !$is_dang_dieu_tri): ?>
                   <button type="submit" name="btn_luu" class="btn-save">💾 Lưu thay đổi</button>
                 <?php endif; ?>
               </div>
@@ -313,7 +357,8 @@ function getBedStatusClass($tt) {
               $tong_giuong_khoa = 0;
               foreach ($khoa['phong_list'] as $p) { $tong_giuong_khoa += count($p['giuong_list']); }
           ?>
-            <section class="dept-section">
+            <!-- 🔧 THÊM DATA-MAKHOA ĐỂ JS NHẬN DIỆN -->
+            <section class="dept-section" data-makhoa="<?php echo $khoa['MaKhoa']; ?>">
               <div class="dept-header">
                 <div class="dept-icon">
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -326,7 +371,8 @@ function getBedStatusClass($tt) {
 
               <div class="dept-body">
                 <?php foreach ($khoa['phong_list'] as $phong): ?>
-                  <div class="room-section">
+                  <!-- 🔧 THÊM DATA-MAPHONG VÀ DATA-MAKHOA ĐỂ JS NHẬN DIỆN -->
+                  <div class="room-section" data-maphong="<?php echo $phong['MaPhong']; ?>" data-makhoa="<?php echo $khoa['MaKhoa']; ?>">
                     <div class="room-header">
                       <span class="room-icon">
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -385,6 +431,92 @@ function getBedStatusClass($tt) {
     <div class="sb-item"><?php echo date('d/m/Y H:i'); ?></div>
   </footer>
 </div>
+
+<!-- 🔧 BẮT ĐẦU THÊM MỚI: SCRIPT XỬ LÝ LỌC KHOA/PHÒNG -->
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    const filterKhoa = document.getElementById('filter-khoa');
+    const filterPhong = document.getElementById('filter-phong');
+    const btnReset = document.getElementById('btn-reset-filter');
+    const deptSections = document.querySelectorAll('.dept-section');
+
+    // Nếu không tìm thấy thanh lọc (đang ở màn hình Modal) thì dừng
+    if (!filterKhoa || !filterPhong || !btnReset) return;
+
+    // 1. Xử lý khi chọn Khoa
+    filterKhoa.addEventListener('change', function() {
+        const selectedMaKhoa = this.value;
+        
+        // Reset lại dropdown Phòng
+        filterPhong.innerHTML = '<option value="">-- Tất cả các phòng --</option>';
+        filterPhong.disabled = false;
+
+        // Ẩn/Hiện các Khoa
+        deptSections.forEach(section => {
+            if (selectedMaKhoa === '' || section.getAttribute('data-makhoa') === selectedMaKhoa) {
+                section.style.display = 'block';
+                
+                // Nếu có chọn Khoa cụ thể, trích xuất danh sách Phòng đưa vào Dropdown
+                if (selectedMaKhoa !== '') {
+                    const rooms = section.querySelectorAll('.room-section');
+                    rooms.forEach(room => {
+                        const maPhong = room.getAttribute('data-maphong');
+                        // Lấy tên phòng (phần tử span thứ 2 trong room-header)
+                        const tenPhongSpan = room.querySelector('.room-header span:nth-of-type(2)');
+                        const tenPhong = tenPhongSpan ? tenPhongSpan.innerText : 'Phòng ' + maPhong;
+                        filterPhong.innerHTML += `<option value="${maPhong}">${tenPhong}</option>`;
+                    });
+                }
+            } else {
+                section.style.display = 'none';
+            }
+        });
+
+        // Hiển thị lại tất cả các phòng trong khoa vừa chọn
+        if (selectedMaKhoa !== '') {
+            document.querySelectorAll(`.dept-section[data-makhoa="${selectedMaKhoa}"] .room-section`).forEach(r => {
+                r.style.display = 'block';
+            });
+        }
+    });
+
+    // 2. Xử lý khi chọn Phòng
+    filterPhong.addEventListener('change', function() {
+        const selectedMaPhong = this.value;
+        const selectedMaKhoa = filterKhoa.value;
+
+        if (selectedMaKhoa === '') return; // Chưa chọn khoa thì bỏ qua
+
+        const currentDept = document.querySelector(`.dept-section[data-makhoa="${selectedMaKhoa}"]`);
+        if (!currentDept) return;
+
+        const rooms = currentDept.querySelectorAll('.room-section');
+        rooms.forEach(room => {
+            if (selectedMaPhong === '' || room.getAttribute('data-maphong') === selectedMaPhong) {
+                room.style.display = 'block';
+            } else {
+                room.style.display = 'none';
+            }
+        });
+    });
+
+    // 3. Xử lý nút Hủy lọc (Reset)
+    btnReset.addEventListener('click', function() {
+        filterKhoa.value = '';
+        filterPhong.innerHTML = '<option value="">-- Chọn Khoa trước --</option>';
+        filterPhong.disabled = true;
+
+        // Hiển thị lại toàn bộ Khoa và Phòng
+        deptSections.forEach(section => {
+            section.style.display = 'block';
+            section.querySelectorAll('.room-section').forEach(room => {
+                room.style.display = 'block';
+            });
+        });
+    });
+});
+</script>
+<!-- 🔧 KẾT THÚC THÊM MỚI -->
 
 </body>
 </html>

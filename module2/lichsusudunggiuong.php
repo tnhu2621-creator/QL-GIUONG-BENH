@@ -3,6 +3,8 @@
  * LỊCH SỬ SỬ DỤNG GIƯỜNG
  * 🔧 SỬA: Đọc tên + địa chỉ bệnh viện từ bảng CAU_HINH
  *        (đồng bộ với trang Cấu hình hệ thống)
+ * 🔧 SỬA LẦN 2: Thêm chức năng tính toán ngày cho các nút "Lọc nhanh"
+ * 🔧 SỬA LẦN 3: Đổi font chữ xuất Excel và In/PDF thành Times New Roman
  */
 session_start();
 
@@ -281,13 +283,14 @@ if (isset($_GET['export']) && in_array($_GET['export'], ['excel', 'pdf'], true))
 <head>
 <meta charset="UTF-8">
 <style>
-  table { border-collapse: collapse; font-family: Arial, sans-serif; font-size: 11pt; }
+  /* 🔧 ĐỔI FONT CHỮ THÀNH TIMES NEW ROMAN */
+  table { border-collapse: collapse; font-family: 'Times New Roman', Times, serif; font-size: 12pt; }
   th, td { border: 1px solid #999; padding: 6px 10px; vertical-align: middle; }
   th { background: #0078d4; color: #ffffff; font-weight: bold; text-align: center; }
-  .hospital { font-size: 12pt; font-weight: bold; color: #005a9e; text-align: center; background: #f5f8fc; height: 30px; }
-  .hospital-sub { font-size: 10.5pt; font-style: italic; color: #555; text-align: center; background: #f8fbff; height: 24px; }
-  .title { font-size: 15pt; font-weight: bold; text-align: center; color: #005a9e; }
-  .sub { text-align: center; font-style: italic; color: #555; }
+  .hospital { font-size: 13pt; font-weight: bold; color: #005a9e; text-align: center; background: #f5f8fc; height: 30px; }
+  .hospital-sub { font-size: 11.5pt; font-style: italic; color: #555; text-align: center; background: #f8fbff; height: 24px; }
+  .title { font-size: 16pt; font-weight: bold; text-align: center; color: #005a9e; }
+  .sub { text-align: center; font-style: italic; color: #555; font-size: 12pt; }
   .col-stt { width: 40px; text-align: center; }
   .col-center { text-align: center; }
 </style>
@@ -354,33 +357,34 @@ if (isset($_GET['export']) && in_array($_GET['export'], ['excel', 'pdf'], true))
 <style>
   @page { size: A4 landscape; margin: 12mm 10mm; }
   * { box-sizing: border-box; }
+  /* 🔧 ĐỔI FONT CHỮ THÀNH TIMES NEW ROMAN */
   body {
-    font-family: 'Segoe UI', Arial, sans-serif;
+    font-family: 'Times New Roman', Times, serif;
     color: #1b1b1b; margin: 0; padding: 20px 24px;
-    background: #fff; font-size: 12px;
+    background: #fff; font-size: 13px;
   }
   .print-header {
     text-align: center; border-bottom: 2px solid #0078d4;
     padding-bottom: 12px; margin-bottom: 16px;
   }
-  .print-header .bv { font-size: 15px; font-weight: 700; color: #005a9e; text-transform: uppercase; }
-  .print-header .bv-sub { font-size: 12px; color: #555; font-style: italic; margin-top: 2px; }
-  .print-header h1 { font-size: 20px; margin: 8px 0 4px; color: #1b1b1b; }
-  .print-header .meta { font-size: 12px; color: #555; }
+  .print-header .bv { font-size: 16px; font-weight: 700; color: #005a9e; text-transform: uppercase; }
+  .print-header .bv-sub { font-size: 13px; color: #555; font-style: italic; margin-top: 2px; }
+  .print-header h1 { font-size: 22px; margin: 8px 0 4px; color: #1b1b1b; }
+  .print-header .meta { font-size: 13px; color: #555; }
   .print-header .meta strong { color: #005a9e; }
-  table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
   th, td { border: 1px solid #cbd5e1; padding: 6px 8px; vertical-align: middle; }
   th {
     background: #0078d4; color: #fff; font-weight: 600;
-    text-align: center; font-size: 11px; text-transform: uppercase;
+    text-align: center; font-size: 12px; text-transform: uppercase;
   }
   tbody tr:nth-child(even) { background: #f8fbff; }
   .center { text-align: center; }
-  .status-badge { display: inline-block; padding: 2px 8px; border-radius: 8px; font-size: 10.5px; font-weight: 600; }
+  .status-badge { display: inline-block; padding: 2px 8px; border-radius: 8px; font-size: 11px; font-weight: 600; }
   .st-current { background: #e1effa; color: #0067c0; }
   .st-finished { background: #e3f4e3; color: #0b6a0b; }
   .st-transfer { background: #fdf3dd; color: #91620a; }
-  .print-actions { text-align: center; margin: 20px 0 4px; }
+  .print-actions { text-align: center; margin: 20px 0 4px; font-family: Arial, sans-serif; }
   .print-actions button {
     padding: 10px 22px; font-size: 13px; font-weight: 600; cursor: pointer;
     border: 0; border-radius: 8px; background: linear-gradient(135deg,#0078d4,#0067c0);
@@ -651,11 +655,11 @@ if (isset($_GET['export']) && in_array($_GET['export'], ['excel', 'pdf'], true))
       <form class="filter-bar" method="GET" action="lichsusudunggiuong.php" id="form-filter">
         <div class="filter-group">
           <label>Từ ngày</label>
-          <input type="date" name="tu_ngay" value="<?php echo htmlspecialchars($filter_tu_ngay); ?>">
+          <input type="date" name="tu_ngay" id="input-tu-ngay" value="<?php echo htmlspecialchars($filter_tu_ngay); ?>">
         </div>
         <div class="filter-group">
           <label>Đến ngày</label>
-          <input type="date" name="den_ngay" value="<?php echo htmlspecialchars($filter_den_ngay); ?>">
+          <input type="date" name="den_ngay" id="input-den-ngay" value="<?php echo htmlspecialchars($filter_den_ngay); ?>">
         </div>
 
         <?php if ($is_admin): ?>
@@ -709,12 +713,12 @@ if (isset($_GET['export']) && in_array($_GET['export'], ['excel', 'pdf'], true))
       <!-- Bộ lọc nhanh -->
       <div class="quick-filters">
         <span class="quick-label">Lọc nhanh:</span>
-        <button class="quick-chip">Hôm nay</button>
-        <button class="quick-chip">Tuần này</button>
-        <button class="quick-chip active">Tháng này</button>
-        <button class="quick-chip">Quý này</button>
-        <button class="quick-chip">Năm nay</button>
-        <button class="quick-chip">Tùy chọn</button>
+        <button type="button" class="quick-chip" data-range="today">Hôm nay</button>
+        <button type="button" class="quick-chip" data-range="this_week">Tuần này</button>
+        <button type="button" class="quick-chip" data-range="this_month">Tháng này</button>
+        <button type="button" class="quick-chip" data-range="this_quarter">Quý này</button>
+        <button type="button" class="quick-chip" data-range="this_year">Năm nay</button>
+        <button type="button" class="quick-chip" data-range="custom">Tùy chọn</button>
       </div>
 
       <!-- Bảng lịch sử -->
@@ -862,6 +866,98 @@ function xuatFile(loai) {
     window.location.href = url;
   }
 }
+
+// ==================== 🔧 XỬ LÝ LỌC NHANH ====================
+document.addEventListener('DOMContentLoaded', function() {
+    const formFilter = document.getElementById('form-filter');
+    const inputTuNgay = document.getElementById('input-tu-ngay');
+    const inputDenNgay = document.getElementById('input-den-ngay');
+    const quickChips = document.querySelectorAll('.quick-chip');
+
+    // Hàm format ngày sang YYYY-MM-DD
+    function formatDate(date) {
+        const year = date.getFullYear();
+        const month = String(date.getMonth() + 1).padStart(2, '0');
+        const day = String(date.getDate()).padStart(2, '0');
+        return `${year}-${month}-${day}`;
+    }
+
+    // Hàm xóa trạng thái active của tất cả các nút
+    function removeActiveChips() {
+        quickChips.forEach(chip => chip.classList.remove('active'));
+    }
+
+    // Xử lý sự kiện click cho từng nút
+    quickChips.forEach(chip => {
+        chip.addEventListener('click', function(e) {
+            e.preventDefault();
+            
+            const range = this.getAttribute('data-range');
+            if (range === 'custom') {
+                // Nếu chọn Tùy chọn, chỉ cần focus vào ô Từ ngày, không submit
+                removeActiveChips();
+                this.classList.add('active');
+                inputTuNgay.focus();
+                return;
+            }
+
+            const today = new Date();
+            today.setHours(0, 0, 0, 0); // Đưa về 00:00:00
+            let startDate = new Date(today);
+            let endDate = new Date(today);
+
+            switch (range) {
+                case 'today':
+                    // Hôm nay: Từ hôm nay đến hôm nay
+                    break;
+                case 'this_week':
+                    // Tuần này: Thứ 2 đến Chủ nhật
+                    const dayOfWeek = today.getDay() || 7; // Lấy 1-7 (T2 -> CN)
+                    startDate.setDate(today.getDate() - dayOfWeek + 1); // Thứ 2
+                    endDate.setDate(startDate.getDate() + 6); // Chủ nhật
+                    break;
+                case 'this_month':
+                    // Tháng này: Ngày 1 đến ngày cuối tháng
+                    startDate = new Date(today.getFullYear(), today.getMonth(), 1);
+                    endDate = new Date(today.getFullYear(), today.getMonth() + 1, 0);
+                    break;
+                case 'this_quarter':
+                    // Quý này
+                    const currentQuarter = Math.floor(today.getMonth() / 3);
+                    startDate = new Date(today.getFullYear(), currentQuarter * 3, 1);
+                    endDate = new Date(today.getFullYear(), (currentQuarter + 1) * 3, 0);
+                    break;
+                case 'this_year':
+                    // Năm nay
+                    startDate = new Date(today.getFullYear(), 0, 1);
+                    endDate = new Date(today.getFullYear(), 11, 31);
+                    break;
+            }
+
+            // Cập nhật giá trị vào ô input
+            inputTuNgay.value = formatDate(startDate);
+            inputDenNgay.value = formatDate(endDate);
+
+            // Đánh dấu nút active
+            removeActiveChips();
+            this.classList.add('active');
+
+            // Submit form để tải lại trang với bộ lọc mới
+            formFilter.submit();
+        });
+    });
+
+    // Tự động highlight nút Lọc nhanh tương ứng khi tải trang (dựa vào ngày hiện tại)
+    // (Chỉ mang tính chất giao diện, nếu ngày sửa thủ công thì sẽ không có nút nào active)
+    const currentTuNgay = inputTuNgay.value;
+    const currentDenNgay = inputDenNgay.value;
+    const todayStr = formatDate(new Date());
+
+    if (currentTuNgay === todayStr && currentDenNgay === todayStr) {
+        document.querySelector('.quick-chip[data-range="today"]')?.classList.add('active');
+    }
+    // Bạn có thể mở rộng logic check này cho Tuần/Tháng/Quý/Năm nếu muốn
+});
 </script>
 
 </body>

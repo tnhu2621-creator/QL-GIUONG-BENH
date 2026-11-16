@@ -70,7 +70,7 @@ function dmLayMuc(PDO $pdo, string $loai, int $id): ?array {
         'tang'   => 'SELECT TenTang AS ten, TrangThai, NULL AS cha_loai, NULL AS cha_id FROM TANG WHERE MaTang = ?',
         'khoa'   => "SELECT TenKhoa AS ten, TrangThai, 'tang' AS cha_loai, MaTang AS cha_id FROM KHOA WHERE MaKhoa = ?",
         'phong'  => "SELECT TenPhong AS ten, TrangThai, 'khoa' AS cha_loai, MaKhoa AS cha_id FROM PHONG WHERE MaPhong = ?",
-        'giuong' => "SELECT CONCAT(p.SoPhong, '-', LPAD(g.SoGiuong, 2, '0')) AS ten, g.TrangThai, 'phong' AS cha_loai, g.MaPhong AS cha_id
+        'giuong' => "SELECT CONCAT('TTG', p.SoPhong, g.SoGiuong) AS ten, g.TrangThai, 'phong' AS cha_loai, g.MaPhong AS cha_id
                        FROM GIUONG g JOIN PHONG p ON p.MaPhong = g.MaPhong WHERE g.MaGiuong = ?",
     ];
     $st = $pdo->prepare($sql[$loai]); $st->execute([$id]);
@@ -103,7 +103,7 @@ function getBedStatusLabel($tt) {
     return ['empty'=>'Trống','occupied'=>'Có BN','cleaning'=>'Vệ sinh','maintenance'=>'Bảo trì'][getBedStatusClass($tt)];
 }
 function formatBedCode($so_phong, $so_giuong) {
-    return $so_phong . '-' . str_pad((string)$so_giuong, 2, '0', STR_PAD_LEFT);
+    return 'TTG' . $so_phong . $so_giuong;
 }
 
 // ==================== XỬ LÝ POST ====================
@@ -193,11 +193,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             $soPhong = dmGioiHan((string)($_POST['edit-room-code'] ?? ''), 10, 'Mã phòng', true);
                             $pdo->prepare('UPDATE PHONG SET TenPhong = ?, SoPhong = ?, MoTa = ? WHERE MaPhong = ?')->execute([$name, $soPhong, $ghiNote, $id]);
                         } else {
+                            // Cập nhật giường: bao gồm chuyển phòng
                             $soGiuong = (int)($_POST['edit-bed-number'] ?? 0);
                             $viTri = dmGioiHan((string)($_POST['edit-position'] ?? ''), 100, 'Vị trí');
+                            $newMaPhong = (int)($_POST['edit-room-id'] ?? 0);
+                            
                             if ($soGiuong < 1 || $soGiuong > 99) coreLoi('Số giường phải từ 1 đến 99.');
-                            $pdo->prepare('UPDATE GIUONG SET SoGiuong = ?, ViTri = ?, MoTa = ? WHERE MaGiuong = ?')
-                                ->execute([$soGiuong, $viTri !== '' ? $viTri : null, $ghiNote, $id]);
+                            
+                            // Validate phòng mới
+                            $st = $pdo->prepare("SELECT TrangThai FROM PHONG WHERE MaPhong = ?");
+                            $st->execute([$newMaPhong]);
+                            $ttPhongMoi = $st->fetchColumn();
+                            if ($ttPhongMoi === false) coreLoi('Phòng mới không hợp lệ.');
+                            if ($ttPhongMoi === 'NGUNG_HOAT_DONG') coreLoi('Phòng mới đang ngừng hoạt động.');
+
+                            $pdo->prepare('UPDATE GIUONG SET SoGiuong = ?, ViTri = ?, MoTa = ?, MaPhong = ? WHERE MaGiuong = ?')
+                                ->execute([$soGiuong, $viTri !== '' ? $viTri : null, $ghiNote, $newMaPhong, $id]);
+                            
+                            // Đồng bộ số giường phòng mới và phòng cũ (nếu có chuyển)
+                            dmDongBoSoGiuong($pdo, $newMaPhong);
+                            if ($hien['cha_id'] && $hien['cha_id'] != $newMaPhong) {
+                                dmDongBoSoGiuong($pdo, (int)$hien['cha_id']);
+                            }
                         }
                         if ($type === 'giuong') {
                             $mapGiuong = ['empty' => 'TRONG', 'occupied' => 'DANG_DIEU_TRI', 'cleaning' => 'VỆ SINH', 'maintenance' => 'BAO_TRI'];
@@ -287,10 +304,18 @@ try {
 
     $ds_tang_all  = $pdo->query("SELECT MaTang, TenTang FROM TANG WHERE TrangThai = 'HOAT_DONG' ORDER BY MaTang")->fetchAll();
     $ds_khoa_all  = $pdo->query("SELECT MaKhoa, TenKhoa FROM KHOA WHERE TrangThai = 'HOAT_DONG' ORDER BY TenKhoa")->fetchAll();
+    
+    // Cập nhật truy vấn để lấy thêm Tên Khoa và Tên Tầng cho dropdown chuyển phòng
     $ds_phong_all = $pdo->query(
-        "SELECT p.MaPhong, p.TenPhong, p.SoPhong, COALESCE(MAX(g.SoGiuong), 0) + 1 AS tiep
-           FROM PHONG p LEFT JOIN GIUONG g ON g.MaPhong = p.MaPhong
-          WHERE p.TrangThai <> 'NGUNG_HOAT_DONG' GROUP BY p.MaPhong, p.TenPhong, p.SoPhong ORDER BY p.MaPhong"
+        "SELECT p.MaPhong, p.TenPhong, p.SoPhong, COALESCE(MAX(g.SoGiuong), 0) + 1 AS tiep,
+                k.TenKhoa, t.TenTang
+           FROM PHONG p 
+           JOIN KHOA k ON p.MaKhoa = k.MaKhoa
+           JOIN TANG t ON k.MaTang = t.MaTang
+           LEFT JOIN GIUONG g ON g.MaPhong = p.MaPhong
+          WHERE p.TrangThai <> 'NGUNG_HOAT_DONG' 
+          GROUP BY p.MaPhong, p.TenPhong, p.SoPhong, k.TenKhoa, t.TenTang
+          ORDER BY p.MaPhong"
     )->fetchAll();
 
     $rows = $pdo->query(
@@ -430,14 +455,30 @@ function dmRenderTrangThai(string $loai, array $it, bool $coBenhNhan): void {
            . '<span class="dot ' . $dot . '"></span> ' . h($nhan) . '</label>';
     }
 }
-function dmRenderTruongSua(string $loai, array $it, bool $coBN, array $con): void {
+function dmRenderTruongSua(string $loai, array $it, bool $coBN, array $con, array $ds_phong = []): void {
     if ($loai === 'giuong') {
         echo '<div class="form-row">'
            . '<div class="form-group"><label>Số giường <span class="req">*</span></label><input type="number" name="edit-bed-number" min="1" max="99" required value="' . (int)$it['SoGiuong'] . '"></div>'
            . '<div class="form-group"><label>Vị trí</label><input type="text" name="edit-position" maxlength="100" value="' . h($it['ViTri'] ?? '') . '"></div></div>';
+        
+        // Dropdown chọn phòng mới
         echo '<div class="form-row">'
-           . '<div class="form-group"><label>Thuộc Phòng</label><input type="text" value="' . h($it['TenPhong']) . '" disabled></div>'
-           . '<div class="form-group"><label>Thuộc Khoa</label><input type="text" value="' . h($it['TenKhoa']) . '" disabled></div></div>';
+           . '<div class="form-group"><label>Chuyển đến Phòng <span class="req">*</span></label>'
+           . '<select name="edit-room-id" class="edit-room-select" required>';
+        foreach ($ds_phong as $p) {
+            $selected = ($p['MaPhong'] == $it['MaPhong']) ? ' selected' : '';
+            echo "<option value='{$p['MaPhong']}' data-khoa='".h($p['TenKhoa'])."' data-tang='".h($p['TenTang'])."'{$selected}>"
+                 . h($p['TenPhong']) . ' (' . h($p['SoPhong']) . ')'
+                 . "</option>";
+        }
+        echo '</select></div>'
+           . '<div class="form-group"><label>Thuộc Khoa</label><input type="text" class="edit-khoa-display" value="' . h($it['TenKhoa']) . '" disabled></div>'
+           . '</div>';
+        
+        echo '<div class="form-row">'
+           . '<div class="form-group"><label>Thuộc Tầng</label><input type="text" class="edit-tang-display" value="' . h($it['TenTang']) . '" disabled></div>'
+           . '<div class="form-group"></div>' // Giữ khoảng trống cho đẹp
+           . '</div>';
     } elseif ($loai === 'phong') {
         echo '<div class="form-row">'
            . '<div class="form-group"><label>Mã phòng <span class="req">*</span></label><input type="text" name="edit-room-code" maxlength="10" required value="' . h($it['SoPhong']) . '"></div>'
@@ -718,7 +759,7 @@ function dmRenderTruongSua(string $loai, array $it, bool $coBN, array $con): voi
             <input type="hidden" name="edit-type" value="<?php echo h($selected_type); ?>">
             <input type="hidden" name="edit-code" value="<?php echo (int)$selected_id; ?>">
             <div class="form-group"><label>Mã (ID)</label><input type="text" value="#<?php echo (int)$selected_id; ?>" disabled></div>
-            <?php dmRenderTruongSua($selected_type, $selected_item, $co_benh_nhan, $dem_con); ?>
+            <?php dmRenderTruongSua($selected_type, $selected_item, $co_benh_nhan, $dem_con, $ds_phong_all); ?>
             <?php if ($laAdmin): ?>
             <div class="form-actions">
               <button type="button" class="btn btn-secondary" onclick="window.location.reload();">Hủy bỏ</button>
@@ -834,7 +875,7 @@ function dmRenderTruongSua(string $loai, array $it, bool $coBN, array $con): voi
         </div>
         <button type="button" class="modal-close" data-close><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
       </div>
-      <div class="modal-body"><?php dmRenderTruongSua($selected_type, $selected_item, $co_benh_nhan, $dem_con); ?></div>
+      <div class="modal-body"><?php dmRenderTruongSua($selected_type, $selected_item, $co_benh_nhan, $dem_con, $ds_phong_all); ?></div>
       <div class="modal-footer">
         <button type="button" class="btn btn-secondary" data-close>Hủy bỏ</button>
         <button type="submit" class="btn btn-primary">Lưu thay đổi</button>
@@ -973,6 +1014,18 @@ function dmRenderTruongSua(string $loai, array $it, bool $coBN, array $con): voi
       }
     });
   }
+
+  // Cập nhật Khoa/Tầng khi thay đổi Phòng trong form Sửa
+  document.querySelectorAll('.edit-room-select').forEach(function(sel) {
+    sel.addEventListener('change', function() {
+      var opt = this.options[this.selectedIndex];
+      var form = this.closest('form');
+      var khoaInput = form.querySelector('.edit-khoa-display');
+      var tangInput = form.querySelector('.edit-tang-display');
+      if (khoaInput) khoaInput.value = opt.getAttribute('data-khoa');
+      if (tangInput) tangInput.value = opt.getAttribute('data-tang');
+    });
+  });
 
   // Ô chọn trạng thái
   document.querySelectorAll('.status-opt input').forEach(function (r) {

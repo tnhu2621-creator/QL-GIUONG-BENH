@@ -1,8 +1,7 @@
 <?php
 /**
  * XUẤT VIỆN — GIẢI PHÓNG GIƯỜNG
- * 🔧 SỬA: Đọc tên + địa chỉ bệnh viện từ bảng CAU_HINH
- *        (đồng bộ với trang Cấu hình hệ thống)
+ * 🔧 ĐÃ ĐỒNG BỘ: Lấy danh sách bệnh nhân trực tiếp từ bảng phan_giuong (khớp 100% với chuyengiuong.php)
  */
 session_start();
 
@@ -88,7 +87,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['btn_xuat_vien'])) {
             $stmt = $pdo->prepare("UPDATE giuong SET TrangThai = 'VỆ SINH' WHERE MaGiuong = ?");
             $stmt->execute([$ma_giuong]);
 
-            // 2. Cập nhật tiếp nhận: DA_XUAT_VIEN + NgayRa + LoaiXuatVien + clear giường
+            // 2. Đóng phiếu phân giường
+            $stmt_pg = $pdo->prepare("
+                UPDATE phan_giuong
+                SET TrangThai = 'DA_TRA',
+                    ThoiGianTraGiuong = ?,
+                    NguoiTraGiuong = ?
+                WHERE MaGiuong = ? AND MaTiepNhan = ? AND TrangThai = 'DANG_SU_DUNG'
+            ");
+            $stmt_pg->execute([$ngay_xuat_vien, $_SESSION['user_id'] ?? 0, $ma_giuong, $ma_tiep_nhan]);
+
+            // 3. Cập nhật tiếp nhận: DA_XUAT_VIEN + NgayRa + LoaiXuatVien + clear giường
             $stmt = $pdo->prepare("
                 UPDATE tiep_nhan_noi_tru
                 SET TrangThai = 'DA_XUAT_VIEN',
@@ -117,9 +126,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['btn_xuat_vien'])) {
 
 // ==================== LẤY DỮ LIỆU TỪ DATABASE ====================
 try {
-    // 🔧 TÁCH 2 BIẾN ĐIỀU KIỆN LỌC KHOA:
-    // - $where_khoa_tn: Dùng cho các truy vấn ĐƠN BẢNG (chỉ có tiep_nhan_noi_tru)
-    // - $where_khoa_join: Dùng cho các truy vấn CÓ JOIN với bảng khoa (phải prefix)
     $where_khoa_tn = "";
     $params_khoa_tn = [];
     if (!$is_admin && $khoa_tai_khoan > 0) {
@@ -130,11 +136,10 @@ try {
     $where_khoa_join = "";
     $params_khoa_join = [];
     if (!$is_admin && $khoa_tai_khoan > 0) {
-        $where_khoa_join = " AND tn.MaKhoa = ? ";
+        $where_khoa_join = " AND k.MaKhoa = ? ";
         $params_khoa_join[] = $khoa_tai_khoan;
     }
 
-    // Điều kiện lọc khoa cho bảng giuong (JOIN với phong)
     $where_khoa_giuong = "";
     $params_khoa_giuong = [];
     if (!$is_admin && $khoa_tai_khoan > 0) {
@@ -142,16 +147,22 @@ try {
         $params_khoa_giuong[] = $khoa_tai_khoan;
     }
 
-    // 1. Thống kê - TRUY VẤN ĐƠN BẢNG → dùng $where_khoa_tn
-    $stmt = $pdo->prepare("SELECT COUNT(*) FROM tiep_nhan_noi_tru WHERE TrangThai IN ('DANG_DIEU_TRI', 'CHO_XUAT_VIEN') $where_khoa_tn");
-    $stmt->execute($params_khoa_tn);
+    // 1. Thống kê - Đếm CHÍNH XÁC số bệnh nhân đang giữ giường (khớp với chuyengiuong.php)
+    $stmt = $pdo->prepare("
+        SELECT COUNT(*) 
+        FROM phan_giuong pg
+        JOIN giuong g ON pg.MaGiuong = g.MaGiuong
+        JOIN phong p ON g.MaPhong = p.MaPhong
+        JOIN khoa k ON p.MaKhoa = k.MaKhoa
+        WHERE pg.TrangThai = 'DANG_SU_DUNG' $where_khoa_join
+    ");
+    $stmt->execute($params_khoa_join);
     $tong_san_sang = $stmt->fetchColumn();
 
     $stmt = $pdo->prepare("SELECT COUNT(*) FROM tiep_nhan_noi_tru WHERE TrangThai = 'DA_XUAT_VIEN' AND DATE(NgayRa) = CURDATE() $where_khoa_tn");
     $stmt->execute($params_khoa_tn);
     $xuat_vien_hom_nay = $stmt->fetchColumn();
 
-    // Truy vấn giường vệ sinh (JOIN phong) → dùng $where_khoa_giuong
     $stmt = $pdo->prepare("
         SELECT COUNT(*) FROM giuong g
         JOIN phong p ON g.MaPhong = p.MaPhong
@@ -194,19 +205,21 @@ try {
         $dem_loai[$r['LoaiXuatVien']] = (int)$r['SoLuong'];
     }
 
-    // 5. Danh sách bệnh nhân ĐANG NẰM VIỆN
+    // 5. 🔧 SỬA: Lấy danh sách CHUẨN XÁC giống hệt trang chuyengiuong.php
+    // (Bỏ điều kiện lọc tn.TrangThai, chỉ cần đang giữ giường là hiển thị)
     $sql_ds = "SELECT tn.MaTiepNhan, tn.MaBenhNhan, tn.NgayGioTiepNhan, tn.ChanDoanSoBo,
                       tn.BacSiTiepNhan, tn.MaKhoa, tn.TrangThai,
                       bn.HoTen, bn.GioiTinh, bn.NgaySinh, bn.MaHoSo, bn.CCCD, bn.SoDienThoai,
-                      g.MaGiuong, p.TenPhong, k.TenKhoa
-               FROM tiep_nhan_noi_tru tn
-               JOIN benh_nhan bn ON tn.MaBenhNhan = bn.MaBenhNhan
-               LEFT JOIN giuong g ON tn.BenhNhanDangNoiTru = g.MaGiuong
+                      g.MaGiuong, p.TenPhong, k.TenKhoa, pg.ThoiGianNhanGiuong
+               FROM phan_giuong pg
+               JOIN tiep_nhan_noi_tru tn ON pg.MaTiepNhan = tn.MaTiepNhan
+               JOIN benh_nhan bn ON pg.MaBenhNhan = bn.MaBenhNhan
+               LEFT JOIN giuong g ON pg.MaGiuong = g.MaGiuong
                LEFT JOIN phong p ON g.MaPhong = p.MaPhong
                LEFT JOIN khoa k ON p.MaKhoa = k.MaKhoa
-               WHERE tn.TrangThai IN ('DANG_DIEU_TRI', 'CHO_XUAT_VIEN') $where_khoa_join
-               ORDER BY FIELD(tn.TrangThai, 'CHO_XUAT_VIEN', 'DANG_DIEU_TRI'),
-                        tn.NgayGioTiepNhan ASC";
+               WHERE pg.TrangThai = 'DANG_SU_DUNG' 
+               $where_khoa_join
+               ORDER BY pg.ThoiGianNhanGiuong DESC";
     $stmt = $pdo->prepare($sql_ds);
     $stmt->execute($params_khoa_join);
     $ds_benh_nhan = $stmt->fetchAll(PDO::FETCH_ASSOC);
@@ -246,10 +259,7 @@ if (isset($_GET['export']) && $_GET['export'] === 'print') {
 <style>
   @page { size: A4 portrait; margin: 12mm 10mm; }
   * { box-sizing: border-box; }
-  body {
-    font-family: 'Times New Roman', Times, serif;
-    font-size: 11.5pt; color: #000; margin: 0; padding: 10px 15px; background: #fff;
-  }
+  body { font-family: 'Times New Roman', Times, serif; font-size: 11.5pt; color: #000; margin: 0; padding: 10px 15px; background: #fff; }
   .header { text-align: center; margin-bottom: 12px; }
   .hospital { font-size: 12pt; font-weight: bold; text-transform: uppercase; }
   .hospital-sub { font-size: 11pt; font-style: italic; margin-top: 2px; }
@@ -264,25 +274,11 @@ if (isset($_GET['export']) && $_GET['export'] === 'print') {
   .sign-area .role { font-weight: bold; text-transform: uppercase; margin-bottom: 4px; }
   .sign-area .hint { font-style: italic; color: #666; font-size: 10pt; }
   .sign-area .space { height: 70px; }
-  .toolbar-print {
-    position: fixed; top: 16px; right: 16px;
-    background: #fff; border: 1px solid #ccc; border-radius: 8px;
-    padding: 10px 14px; box-shadow: 0 4px 16px rgba(0,0,0,.15);
-    z-index: 9999; font-family: Arial, sans-serif;
-  }
-  .toolbar-print button {
-    padding: 8px 14px; margin-right: 6px; border: 0;
-    border-radius: 6px; font-size: 13px; font-weight: 600;
-    cursor: pointer; color: #fff; background: #0078d4;
-  }
+  .toolbar-print { position: fixed; top: 16px; right: 16px; background: #fff; border: 1px solid #ccc; border-radius: 8px; padding: 10px 14px; box-shadow: 0 4px 16px rgba(0,0,0,.15); z-index: 9999; font-family: Arial, sans-serif; }
+  .toolbar-print button { padding: 8px 14px; margin-right: 6px; border: 0; border-radius: 6px; font-size: 13px; font-weight: 600; cursor: pointer; color: #fff; background: #0078d4; }
   .toolbar-print button.secondary { background: #6b7280; }
   .toolbar-print .hint-text { display: block; margin-top: 6px; font-size: 11.5px; color: #555; font-style: italic; }
-  @media print {
-    .toolbar-print { display: none !important; }
-    body { padding: 0; }
-    table { page-break-inside: auto; }
-    tr { page-break-inside: avoid; }
-  }
+  @media print { .toolbar-print { display: none !important; } body { padding: 0; } table { page-break-inside: auto; } tr { page-break-inside: avoid; } }
 </style>
 </head>
 <body>
@@ -294,7 +290,6 @@ if (isset($_GET['export']) && $_GET['export'] === 'print') {
 </div>
 
 <div class="header">
-  <!-- 🔧 ĐỌC TỪ CAU_HINH -->
   <div class="hospital"><?php echo htmlspecialchars($ten_benh_vien); ?></div>
   <?php if ($dia_chi_bv !== ''): ?>
     <div class="hospital-sub"><?php echo htmlspecialchars($dia_chi_bv); ?></div>
@@ -329,7 +324,7 @@ if (isset($_GET['export']) && $_GET['export'] === 'print') {
       <tr><td colspan="10" class="center" style="font-style:italic;">Không có bệnh nhân nào đang nằm viện.</td></tr>
     <?php else: $stt = 1; foreach ($ds_benh_nhan as $bn):
         $tuoi = tinhTuoi($bn['NgaySinh']);
-        $so_ngay = tinhSoNgay($bn['NgayGioTiepNhan']);
+        $so_ngay = tinhSoNgay($bn['ThoiGianNhanGiuong'] ?? $bn['NgayGioTiepNhan']);
     ?>
     <tr>
       <td class="center"><?php echo $stt++; ?></td>
@@ -339,7 +334,7 @@ if (isset($_GET['export']) && $_GET['export'] === 'print') {
       <td class="center"><?php echo htmlspecialchars($bn['GioiTinh']); ?></td>
       <td class="center"><?php echo htmlspecialchars($bn['MaGiuong'] ?? '—'); ?></td>
       <td><?php echo htmlspecialchars($bn['TenKhoa'] ?? '—'); ?></td>
-      <td class="center"><?php echo date('d/m/Y', strtotime($bn['NgayGioTiepNhan'])); ?></td>
+      <td class="center"><?php echo date('d/m/Y', strtotime($bn['ThoiGianNhanGiuong'] ?? $bn['NgayGioTiepNhan'])); ?></td>
       <td class="center"><?php echo $so_ngay; ?></td>
       <td><?php echo htmlspecialchars($bn['BacSiTiepNhan'] ?? '—'); ?></td>
     </tr>
@@ -363,7 +358,6 @@ if (isset($_GET['export']) && $_GET['export'] === 'print') {
 </div>
 
 <script>
-  // Tự động mở hộp thoại in sau khi load xong
   window.addEventListener('load', function () {
     setTimeout(function () { window.print(); }, 300);
   });
@@ -385,10 +379,7 @@ if (isset($_GET['export']) && $_GET['export'] === 'print') {
 <link rel="stylesheet" href="../css/xuatvien.css">
 <script src="../js/menu-loader.js" defer></script>
 <style>
-  .sidebar .tree li.filter-item.static {
-    cursor: default;
-    pointer-events: none;
-  }
+  .sidebar .tree li.filter-item.static { cursor: default; pointer-events: none; }
 </style>
 </head>
 <body>
@@ -431,7 +422,6 @@ if (isset($_GET['export']) && $_GET['export'] === 'print') {
       </svg>
       Lịch sử xuất viện
     </button>
-    <!-- 🔧 SỬA NÚT IN: Chuyển sang in danh sách -->
     <button class="tbtn" onclick="window.open('xuatvien.php?export=print', '_blank')">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
         <polyline points="6 9 6 2 18 2 18 9"/>
@@ -616,7 +606,7 @@ if (isset($_GET['export']) && $_GET['export'] === 'print') {
             <?php else: ?>
                 <?php $first = true; foreach ($ds_benh_nhan as $bn): 
                     $tuoi = tinhTuoi($bn['NgaySinh']);
-                    $so_ngay = tinhSoNgay($bn['NgayGioTiepNhan']);
+                    $so_ngay = tinhSoNgay($bn['ThoiGianNhanGiuong'] ?? $bn['NgayGioTiepNhan']);
                     $initials = getInitials($bn['HoTen']);
                     $is_ready = ($bn['TrangThai'] === 'CHO_XUAT_VIEN');
                 ?>
@@ -628,11 +618,11 @@ if (isset($_GET['export']) && $_GET['export'] === 'print') {
                      data-ngay-sinh="<?php echo $bn['NgaySinh']; ?>"
                      data-gioi-tinh="<?php echo $bn['GioiTinh']; ?>"
                      data-ma-giuong="<?php echo $bn['MaGiuong']; ?>"
-                     data-ten-phong="<?php echo htmlspecialchars($bn['TenPhong']); ?>"
-                     data-ten-khoa="<?php echo htmlspecialchars($bn['TenKhoa']); ?>"
-                     data-ngay-vao="<?php echo $bn['NgayGioTiepNhan']; ?>"
-                     data-bac-si="<?php echo htmlspecialchars($bn['BacSiTiepNhan']); ?>"
-                     data-chan-doan="<?php echo htmlspecialchars($bn['ChanDoanSoBo']); ?>"
+                     data-ten-phong="<?php echo htmlspecialchars($bn['TenPhong'] ?? '—'); ?>"
+                     data-ten-khoa="<?php echo htmlspecialchars($bn['TenKhoa'] ?? '—'); ?>"
+                     data-ngay-vao="<?php echo $bn['ThoiGianNhanGiuong'] ?? $bn['NgayGioTiepNhan']; ?>"
+                     data-bac-si="<?php echo htmlspecialchars($bn['BacSiTiepNhan'] ?? '—'); ?>"
+                     data-chan-doan="<?php echo htmlspecialchars($bn['ChanDoanSoBo'] ?? '—'); ?>"
                      data-so-ngay="<?php echo $so_ngay; ?>">
                   <div class="patient-avatar ready"><?php echo $initials; ?></div>
                   <div class="patient-info">
@@ -653,9 +643,9 @@ if (isset($_GET['export']) && $_GET['export'] === 'print') {
                     <div class="patient-meta"><?php echo htmlspecialchars($bn['GioiTinh']); ?> · <?php echo $tuoi; ?> tuổi · HS <?php echo htmlspecialchars($bn['MaHoSo']); ?></div>
                     <div class="patient-tags">
                       <span class="tag-bed">
-                        <?php echo htmlspecialchars($bn['MaGiuong']); ?> · <?php echo htmlspecialchars($bn['TenPhong']); ?>
+                        <?php echo htmlspecialchars($bn['MaGiuong'] ?? '—'); ?> · <?php echo htmlspecialchars($bn['TenPhong'] ?? '—'); ?>
                       </span>
-                      <span class="tag-dept-sm"><?php echo htmlspecialchars($bn['TenKhoa']); ?></span>
+                      <span class="tag-dept-sm"><?php echo htmlspecialchars($bn['TenKhoa'] ?? '—'); ?></span>
                     </div>
                   </div>
                   <div class="patient-days">
@@ -704,15 +694,15 @@ if (isset($_GET['export']) && $_GET['export'] === 'print') {
               <div class="treatment-grid">
                 <div class="treatment-item">
                   <div class="treatment-label">Khoa điều trị</div>
-                  <div class="treatment-value" id="tv-khoa"><?php echo $bn_mac_dinh ? htmlspecialchars($bn_mac_dinh['TenKhoa']) : ''; ?></div>
+                  <div class="treatment-value" id="tv-khoa"><?php echo $bn_mac_dinh ? htmlspecialchars($bn_mac_dinh['TenKhoa'] ?? '—') : ''; ?></div>
                 </div>
                 <div class="treatment-item">
                   <div class="treatment-label">Buồng / Giường</div>
-                  <div class="treatment-value" id="tv-buong-giuong"><?php echo $bn_mac_dinh ? htmlspecialchars($bn_mac_dinh['TenPhong'] . ' · ' . $bn_mac_dinh['MaGiuong']) : ''; ?></div>
+                  <div class="treatment-value" id="tv-buong-giuong"><?php echo $bn_mac_dinh ? htmlspecialchars(($bn_mac_dinh['TenPhong'] ?? '—') . ' · ' . $bn_mac_dinh['MaGiuong']) : ''; ?></div>
                 </div>
                 <div class="treatment-item">
                   <div class="treatment-label">Ngày vào viện</div>
-                  <div class="treatment-value" id="tv-ngay-vao"><?php echo $bn_mac_dinh ? date('d/m/Y', strtotime($bn_mac_dinh['NgayGioTiepNhan'])) : ''; ?></div>
+                  <div class="treatment-value" id="tv-ngay-vao"><?php echo $bn_mac_dinh ? date('d/m/Y', strtotime($bn_mac_dinh['ThoiGianNhanGiuong'] ?? $bn_mac_dinh['NgayGioTiepNhan'])) : ''; ?></div>
                 </div>
                 <div class="treatment-item">
                   <div class="treatment-label">Ngày xuất viện</div>
@@ -720,11 +710,11 @@ if (isset($_GET['export']) && $_GET['export'] === 'print') {
                 </div>
                 <div class="treatment-item">
                   <div class="treatment-label">Số ngày điều trị</div>
-                  <div class="treatment-value highlight" id="tv-so-ngay"><?php echo $bn_mac_dinh ? tinhSoNgay($bn_mac_dinh['NgayGioTiepNhan']) . ' ngày' : '0 ngày'; ?></div>
+                  <div class="treatment-value highlight" id="tv-so-ngay"><?php echo $bn_mac_dinh ? tinhSoNgay($bn_mac_dinh['ThoiGianNhanGiuong'] ?? $bn_mac_dinh['NgayGioTiepNhan']) . ' ngày' : '0 ngày'; ?></div>
                 </div>
                 <div class="treatment-item">
                   <div class="treatment-label">Bác sĩ điều trị</div>
-                  <div class="treatment-value" id="tv-bac-si"><?php echo $bn_mac_dinh ? htmlspecialchars($bn_mac_dinh['BacSiTiepNhan']) : ''; ?></div>
+                  <div class="treatment-value" id="tv-bac-si"><?php echo $bn_mac_dinh ? htmlspecialchars($bn_mac_dinh['BacSiTiepNhan'] ?? '—') : ''; ?></div>
                 </div>
               </div>
             </div>
@@ -764,7 +754,7 @@ if (isset($_GET['export']) && $_GET['export'] === 'print') {
 
             <div class="form-group">
               <label>Chẩn đoán cuối cùng <span class="req">*</span></label>
-              <textarea rows="2" name="chan_doan_cuoi" placeholder="Nhập chẩn đoán cuối cùng..."><?php echo $bn_mac_dinh ? htmlspecialchars($bn_mac_dinh['ChanDoanSoBo']) : ''; ?></textarea>
+              <textarea rows="2" name="chan_doan_cuoi" placeholder="Nhập chẩn đoán cuối cùng..."><?php echo $bn_mac_dinh ? htmlspecialchars($bn_mac_dinh['ChanDoanSoBo'] ?? '') : ''; ?></textarea>
             </div>
 
             <div class="form-group">
@@ -791,7 +781,7 @@ if (isset($_GET['export']) && $_GET['export'] === 'print') {
               <div class="bed-release-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12h20"/><path d="M4 12V8a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v4"/><path d="M2 18h20"/></svg></div>
               <div class="bed-release-info">
                 <div class="bed-release-code" id="bed-release-code"><?php echo $bn_mac_dinh ? htmlspecialchars($bn_mac_dinh['MaGiuong']) : '---'; ?></div>
-                <div class="bed-release-meta" id="bed-release-meta"><?php echo $bn_mac_dinh ? htmlspecialchars($bn_mac_dinh['TenPhong'] . ' · ' . $bn_mac_dinh['TenKhoa']) : '---'; ?></div>
+                <div class="bed-release-meta" id="bed-release-meta"><?php echo $bn_mac_dinh ? htmlspecialchars(($bn_mac_dinh['TenPhong'] ?? '—') . ' · ' . ($bn_mac_dinh['TenKhoa'] ?? '—')) : '---'; ?></div>
               </div>
               <div class="bed-release-arrow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg></div>
               <div class="bed-release-status">
@@ -856,7 +846,6 @@ if (isset($_GET['export']) && $_GET['export'] === 'print') {
 </div>
 
 <script>
-// ============ CLICK BỆNH NHÂN → ĐỔ DỮ LIỆU VÀO FORM ============
 document.querySelectorAll('.patient-item').forEach(function (item) {
   item.addEventListener('click', function () {
     document.querySelectorAll('.patient-item').forEach(function (i) { i.classList.remove('selected'); });
@@ -875,7 +864,6 @@ document.querySelectorAll('.patient-item').forEach(function (item) {
     var chanDoan = this.getAttribute('data-chan-doan');
     var soNgay = this.getAttribute('data-so-ngay');
 
-    // Fill form fields
     document.getElementById('badge-ma-bn').textContent = maHoSo;
     document.getElementById('input-ma-tiep-nhan').value = maTiepNhan;
     document.getElementById('input-ma-giuong').value = maGiuong;
@@ -929,7 +917,6 @@ function showToast(message) {
   setTimeout(function () { toast.classList.remove('show'); setTimeout(function () { toast.remove(); }, 300); }, 2200);
 }
 
-// Tự động chọn bệnh nhân đầu tiên khi load
 document.addEventListener('DOMContentLoaded', function() {
     var firstItem = document.querySelector('.patient-item.selected');
     if (firstItem) firstItem.click();

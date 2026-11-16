@@ -3,6 +3,7 @@
  * BÁO CÁO CÔNG SUẤT SỬ DỤNG GIƯỜNG
  * 🔧 SỬA: Đọc tên + địa chỉ bệnh viện từ bảng CAU_HINH
  *        (đồng bộ với trang Cấu hình hệ thống)
+ * 🔧 SỬA LẦN 2: Chỉnh font chữ xuất Excel và PDF thành Times New Roman
  */
 session_start();
 require_once __DIR__ . '/../config/database.php';
@@ -276,7 +277,7 @@ if ($metric === 'cong_suat') {
     $y_steps = [$y_max, $y_max*0.75, $y_max*0.5, $y_max*0.25, 0];
 }
 
-// ==================== 🔧 XUẤT EXCEL (dùng tên bệnh viện từ CAU_HINH) ====================
+// ==================== 🔧 XUẤT EXCEL (Times New Roman) ====================
 if (isset($_GET['export']) && $_GET['export'] === 'excel') {
     if (ob_get_level()) ob_end_clean();
 
@@ -290,17 +291,17 @@ if (isset($_GET['export']) && $_GET['export'] === 'excel') {
     echo '<html xmlns:x="urn:schemas-microsoft-com:office:excel"><head>';
     echo '<meta charset="UTF-8">';
     echo '<style>
-        table { border-collapse: collapse; }
-        td, th { border: 1px solid #666; padding: 6px 8px; font-family: Arial; font-size: 11pt; vertical-align: middle; }
+        /* 🔧 SỬ DỤNG FONT TIMES NEW ROMAN CHO EXCEL */
+        table { border-collapse: collapse; font-family: "Times New Roman", Times, serif; }
+        td, th { border: 1px solid #666; padding: 6px 8px; font-family: "Times New Roman", Times, serif; font-size: 12pt; vertical-align: middle; }
         th { background: #0078d4; color: #fff; font-weight: bold; text-align: center; }
         .title { font-size: 16pt; font-weight: bold; color: #005a9e; text-align: center; background: #e8f3fc; }
-        .hospital { font-size: 12pt; font-weight: bold; color: #005a9e; text-align: center; background: #f5f8fc; }
-        .subtitle { font-size: 11pt; text-align: center; background: #f8fbff; font-style: italic; }
+        .hospital { font-size: 13pt; font-weight: bold; color: #005a9e; text-align: center; background: #f5f8fc; }
+        .subtitle { font-size: 12pt; text-align: center; background: #f8fbff; font-style: italic; }
         .total-row { background: #f0f7ff; font-weight: bold; }
     </style></head><body>';
 
     echo '<table>';
-    // 🔧 HEADER: Tên bệnh viện + địa chỉ lấy từ CAU_HINH
     echo '<tr><td colspan="8" class="hospital">' . htmlspecialchars($ten_benh_vien) . '</td></tr>';
     if ($dia_chi_bv !== '') {
         echo '<tr><td colspan="8" class="subtitle">' . htmlspecialchars($dia_chi_bv) . '</td></tr>';
@@ -355,7 +356,7 @@ if (isset($_GET['export']) && $_GET['export'] === 'excel') {
     exit;
 }
 
-// ==================== 🔧 XUẤT PDF (dùng tên bệnh viện từ CAU_HINH) ====================
+// ==================== 🔧 XUẤT PDF (Times New Roman) ====================
 if (isset($_GET['export']) && $_GET['export'] === 'pdf') {
     if (ob_get_level()) ob_end_clean();
 
@@ -369,29 +370,30 @@ if (isset($_GET['export']) && $_GET['export'] === 'pdf') {
         <style>
             @page { size: A4 landscape; margin: 12mm 10mm; }
             * { box-sizing: border-box; }
+            /* 🔧 SỬ DỤNG FONT TIMES NEW ROMAN TOÀN TRANG */
             body {
                 font-family: 'Times New Roman', Times, serif;
-                font-size: 12pt;
+                font-size: 13px;
                 color: #000;
                 margin: 0;
                 padding: 10px 15px;
                 background: #fff;
             }
             .header { text-align: center; margin-bottom: 12px; }
-            .hospital { font-size: 12pt; font-weight: bold; text-transform: uppercase; }
-            .hospital-sub { font-size: 11pt; font-style: italic; margin-top: 2px; }
-            .title { font-size: 18pt; font-weight: bold; margin: 16px 0 6px; text-transform: uppercase; }
-            .subtitle { font-size: 11pt; font-style: italic; margin-bottom: 12px; }
+            .hospital { font-size: 15px; font-weight: bold; text-transform: uppercase; }
+            .hospital-sub { font-size: 13px; font-style: italic; margin-top: 2px; }
+            .title { font-size: 20px; font-weight: bold; margin: 16px 0 6px; text-transform: uppercase; }
+            .subtitle { font-size: 13px; font-style: italic; margin-bottom: 12px; }
             .info-line {
-                display: flex; justify-content: space-between; font-size: 11pt;
+                display: flex; justify-content: space-between; font-size: 13px;
                 margin-bottom: 10px; padding: 6px 0;
                 border-top: 1px solid #ccc; border-bottom: 1px solid #ccc;
             }
-            table { width: 100%; border-collapse: collapse; margin-bottom: 12px; }
-            th, td { border: 1px solid #333; padding: 5px 6px; font-size: 11pt; vertical-align: middle; }
+            table { width: 100%; border-collapse: collapse; margin-bottom: 12px; font-family: 'Times New Roman', Times, serif; }
+            th, td { border: 1px solid #333; padding: 5px 6px; font-size: 13px; vertical-align: middle; font-family: 'Times New Roman', Times, serif; }
             th {
                 background: #d9e8f5; font-weight: bold;
-                text-align: center; text-transform: uppercase; font-size: 10.5pt;
+                text-align: center; text-transform: uppercase; font-size: 12.5px;
             }
             td.center { text-align: center; }
             tr.total-row td { background: #f0f0f0; font-weight: bold; }
@@ -400,15 +402,15 @@ if (isset($_GET['export']) && $_GET['export'] === 'pdf') {
                 gap: 8px; margin-bottom: 12px;
             }
             .summary-card { border: 1px solid #999; padding: 8px 10px; background: #f9f9f9; }
-            .summary-card .lbl { font-size: 10pt; color: #555; margin-bottom: 4px; }
-            .summary-card .val { font-size: 16pt; font-weight: bold; color: #0078d4; }
+            .summary-card .lbl { font-size: 12px; color: #555; margin-bottom: 4px; }
+            .summary-card .val { font-size: 18px; font-weight: bold; color: #0078d4; }
             .footer {
                 margin-top: 24px; display: flex;
-                justify-content: space-between; font-size: 11pt;
+                justify-content: space-between; font-size: 13px;
             }
             .sign-area { text-align: center; min-width: 200px; }
             .sign-area .role { font-weight: bold; text-transform: uppercase; margin-bottom: 4px; }
-            .sign-area .hint { font-style: italic; color: #666; font-size: 10pt; }
+            .sign-area .hint { font-style: italic; color: #666; font-size: 11px; }
             .sign-area .space { height: 70px; }
 
             .toolbar-print {
@@ -442,7 +444,6 @@ if (isset($_GET['export']) && $_GET['export'] === 'pdf') {
     </div>
 
     <div class="header">
-        <!-- 🔧 ĐỌC TỪ CAU_HINH — ĐỒNG BỘ VỚI TRANG HỆ THỐNG -->
         <div class="hospital"><?php echo htmlspecialchars($ten_benh_vien); ?></div>
         <?php if ($dia_chi_bv !== ''): ?>
             <div class="hospital-sub"><?php echo htmlspecialchars($dia_chi_bv); ?></div>
@@ -477,7 +478,7 @@ if (isset($_GET['export']) && $_GET['export'] === 'pdf') {
         </div>
         <div class="summary-card">
             <div class="lbl">Ngày nằm TB</div>
-            <div class="val"><?php echo number_format($ngay_nam_tb_all, 1, ',', '.'); ?> <span style="font-size:11pt;">ngày</span></div>
+            <div class="val"><?php echo number_format($ngay_nam_tb_all, 1, ',', '.'); ?> <span style="font-size:13px;">ngày</span></div>
         </div>
     </div>
 

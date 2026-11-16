@@ -3,6 +3,7 @@
  * QUẢN LÝ GIƯỜNG BỆNH (SƠ ĐỒ GIƯỜNG BỆNH)
  * 🔧 Đọc tên + địa chỉ bệnh viện từ bảng CAU_HINH
  * 🔧 Sửa thứ tự load CSS: menu.css được load sau cùng để ghi đè
+ * 🔧 CẬP NHẬT: Bỏ xuất viện, thêm ô Ghi chú duy nhất cho bệnh nhân (Thêm/Sửa/Xóa)
  */
 require_once __DIR__ . '/../config/auth.php';
 yeuCauDangNhap();
@@ -30,6 +31,7 @@ if (!coreCoQuyen($pdo, 'so_do_giuong', 'xem')) {
 
 $ho_ten_nv = $_SESSION['ho_ten'] ?? 'Khách';
 $vai_tro_nv = nhanVaiTro();
+$user_id = $_SESSION['user_id'] ?? 0;
 
 // Lấy danh sách khoa mà user được phép xem
 $dsKhoaDuocXem = coreDanhSachKhoaCuaToi($pdo);
@@ -41,6 +43,97 @@ $coQuyenSuaCG = coreCoQuyen($pdo, 'tiep_nhan_chuyen_giuong', 'sua');
 $coQuyenLichTruc = coreCoQuyen($pdo, 'lich_truc', 'xem');
 $coQuyenBaoCao = coreCoQuyen($pdo, 'bao_cao', 'xem');
 $coQuyenSuaGiuong = coreCoQuyen($pdo, 'cap_nhat_trang_thai_giuong', 'sua');
+
+$coQuyenSuaBN = coreCoQuyen($pdo, 'so_do_giuong', 'sua');
+$coQuyenXoaBN = coreCoQuyen($pdo, 'so_do_giuong', 'xoa');
+
+// ==================== 🔧 XỬ LÝ AJAX CHO GHI CHÚ & BỆNH NHÂN ====================
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ajax_action'])) {
+    header('Content-Type: application/json; charset=utf-8');
+    $action = $_POST['ajax_action'];
+
+    // 1. Cập nhật thông tin bệnh nhân
+    if ($action === 'update_patient') {
+        if (!$coQuyenSuaBN) { echo json_encode(['ok' => false, 'error' => 'Bạn không có quyền sửa thông tin.']); exit; }
+        $ma_bn = intval($_POST['ma_benh_nhan'] ?? 0);
+        $ho_ten = trim($_POST['ho_ten'] ?? '');
+        $gioi_tinh = trim($_POST['gioi_tinh'] ?? '');
+        $ngay_sinh = trim($_POST['ngay_sinh'] ?? '');
+        $ma_ho_so = trim($_POST['ma_ho_so'] ?? '');
+
+        if ($ma_bn <= 0 || empty($ho_ten)) { echo json_encode(['ok' => false, 'error' => 'Dữ liệu không hợp lệ.']); exit; }
+
+        try {
+            $st = $pdo->prepare("UPDATE benh_nhan SET HoTen = ?, GioiTinh = ?, NgaySinh = ?, MaHoSo = ? WHERE MaBenhNhan = ?");
+            $st->execute([$ho_ten, $gioi_tinh, $ngay_sinh, $ma_ho_so, $ma_bn]);
+            echo json_encode(['ok' => true, 'message' => 'Cập nhật thông tin bệnh nhân thành công.']);
+        } catch (PDOException $e) {
+            echo json_encode(['ok' => false, 'error' => 'Lỗi CSDL: ' . $e->getMessage()]);
+        }
+        exit;
+    }
+
+    // 2. Lấy ghi chú hiện tại (chỉ lấy 1 cái mới nhất)
+    if ($action === 'get_note') {
+        $ma_bn = intval($_POST['ma_benh_nhan'] ?? 0);
+        if ($ma_bn <= 0) { echo json_encode(['ok' => false, 'error' => 'Mã BN không hợp lệ.']); exit; }
+        
+        try {
+            $st = $pdo->prepare("SELECT * FROM ghi_chu_benh_nhan WHERE MaBenhNhan = ? ORDER BY NgayTao DESC LIMIT 1");
+            $st->execute([$ma_bn]);
+            $note = $st->fetch(PDO::FETCH_ASSOC);
+            echo json_encode(['ok' => true, 'data' => $note]);
+        } catch (PDOException $e) {
+            echo json_encode(['ok' => false, 'error' => 'Lỗi CSDL: ' . $e->getMessage()]);
+        }
+        exit;
+    }
+
+    // 3. Thêm / Sửa ghi chú
+    if ($action === 'save_note') {
+        if (!$coQuyenSuaBN) { echo json_encode(['ok' => false, 'error' => 'Bạn không có quyền thêm/sửa ghi chú.']); exit; }
+        $ma_ghi_chu = intval($_POST['ma_ghi_chu'] ?? 0);
+        $ma_bn = intval($_POST['ma_benh_nhan'] ?? 0);
+        $noi_dung = trim($_POST['noi_dung'] ?? '');
+
+        if (empty($noi_dung) || ($ma_ghi_chu <= 0 && $ma_bn <= 0)) { echo json_encode(['ok' => false, 'error' => 'Nội dung không hợp lệ.']); exit; }
+
+        try {
+            if ($ma_ghi_chu > 0) {
+                // Cập nhật
+                $st = $pdo->prepare("UPDATE ghi_chu_benh_nhan SET NoiDung = ? WHERE MaGhiChu = ?");
+                $st->execute([$noi_dung, $ma_ghi_chu]);
+                echo json_encode(['ok' => true, 'message' => 'Đã cập nhật ghi chú.']);
+            } else {
+                // Thêm mới
+                $st = $pdo->prepare("INSERT INTO ghi_chu_benh_nhan (MaBenhNhan, NoiDung, MaNhanVien) VALUES (?, ?, ?)");
+                $st->execute([$ma_bn, $noi_dung, $user_id]);
+                echo json_encode(['ok' => true, 'message' => 'Đã thêm ghi chú mới.']);
+            }
+        } catch (PDOException $e) {
+            echo json_encode(['ok' => false, 'error' => 'Lỗi CSDL: ' . $e->getMessage()]);
+        }
+        exit;
+    }
+
+    // 4. Xóa ghi chú
+    if ($action === 'delete_note') {
+        if (!$coQuyenXoaBN) { echo json_encode(['ok' => false, 'error' => 'Bạn không có quyền xóa ghi chú.']); exit; }
+        $ma_ghi_chu = intval($_POST['ma_ghi_chu'] ?? 0);
+
+        if ($ma_ghi_chu <= 0) { echo json_encode(['ok' => false, 'error' => 'Mã ghi chú không hợp lệ.']); exit; }
+
+        try {
+            $st = $pdo->prepare("DELETE FROM ghi_chu_benh_nhan WHERE MaGhiChu = ?");
+            $st->execute([$ma_ghi_chu]);
+            echo json_encode(['ok' => true, 'message' => 'Đã xóa ghi chú.']);
+        } catch (PDOException $e) {
+            echo json_encode(['ok' => false, 'error' => 'Lỗi CSDL: ' . $e->getMessage()]);
+        }
+        exit;
+    }
+}
+// ==================== KẾT THÚC AJAX ====================
 
 // ==================== LẤY THAM SỐ LỌC ====================
 $filter_khoa = isset($_GET['MaKhoa']) ? intval($_GET['MaKhoa']) : 0;
@@ -104,7 +197,7 @@ try {
     $du_lieu_buong = [];
     foreach ($ds_phong as $phong) {
         $sql_giuong = "SELECT g.MaGiuong, g.TrangThai as TenTrangThai, g.ViTri,
-                              bn.HoTen, bn.GioiTinh, bn.NgaySinh, bn.MaHoSo, bn.MaBenhNhan
+                              bn.MaBenhNhan, bn.HoTen, bn.GioiTinh, bn.NgaySinh, bn.MaHoSo
                        FROM giuong g
                        LEFT JOIN tiep_nhan_noi_tru tn ON g.MaGiuong = tn.BenhNhanDangNoiTru AND tn.TrangThai = 'DANG_DIEU_TRI'
                        LEFT JOIN benh_nhan bn ON tn.MaBenhNhan = bn.MaBenhNhan
@@ -315,11 +408,31 @@ if (isset($_GET['export']) && $_GET['export'] === 'print') {
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Sơ đồ giường bệnh — Hệ thống Quản lý Giường bệnh</title>
 <link rel="stylesheet" href="../css/hethong.css">
-<!-- 🔧 SỬA: Đưa file CSS riêng của trang lên trước -->
 <link rel="stylesheet" href="../css/quanlygiuongbenh.css">
-<!-- 🔧 SỬA: Đưa menu.css xuống cuối cùng để nó ghi đè các style menu bị trùng lặp -->
 <link rel="stylesheet" href="../css/menu.css">
 <script src="../js/menu-loader.js" defer></script>
+<style>
+  /* CSS cho Modal cập nhật thông tin bệnh nhân & Ghi chú */
+  .modal-overlay { position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.5); display: none; align-items: center; justify-content: center; z-index: 9999; }
+  .modal-box { background: #fff; border-radius: 8px; width: 500px; max-width: 90%; box-shadow: 0 4px 20px rgba(0,0,0,0.2); overflow: hidden; display: flex; flex-direction: column; max-height: 90vh; }
+  .modal-header { background: #0078d4; color: #fff; padding: 12px 16px; font-weight: bold; display: flex; justify-content: space-between; align-items: center; }
+  .modal-close { background: none; border: none; color: #fff; font-size: 20px; cursor: pointer; }
+  .modal-body { padding: 16px; overflow-y: auto; flex: 1; }
+  .form-group { margin-bottom: 12px; }
+  .form-group label { display: block; font-size: 13px; margin-bottom: 4px; color: #333; font-weight: 600; }
+  .form-group input, .form-group select, .form-group textarea { width: 100%; padding: 8px 10px; border: 1px solid #ccc; border-radius: 4px; font-size: 14px; font-family: inherit; }
+  .form-group textarea { resize: vertical; }
+  .modal-footer { padding: 12px 16px; background: #f4f4f4; text-align: right; border-top: 1px solid #ddd; }
+  .btn { padding: 8px 16px; border: none; border-radius: 4px; cursor: pointer; font-size: 14px; font-weight: 600; }
+  .btn-primary { background: #0078d4; color: #fff; margin-left: 8px; }
+  .btn-secondary { background: #e1dfdd; color: #333; }
+  .btn-sm { padding: 4px 8px; font-size: 12px; border-radius: 4px; }
+  .btn:hover { opacity: 0.9; }
+  
+  /* CSS cho phần ghi chú */
+  .note-section { margin-top: 20px; border-top: 1px dashed #ccc; padding-top: 15px; }
+  .note-actions { display: flex; gap: 8px; margin-top: 8px; }
+</style>
 </head>
 <body>
 <div class="window">
@@ -337,10 +450,8 @@ if (isset($_GET['export']) && $_GET['export'] === 'print') {
     </div>
   </header>
 
-  <!-- 🔧 Vị trí menu được load từ menu.php thông qua menu-loader.js -->
   <div id="menu-placeholder"></div>
 
-  <!-- TOOLBAR -->
   <div class="toolbar">
     <button class="tbtn">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -531,7 +642,12 @@ if (isset($_GET['export']) && $_GET['export'] === 'print') {
               <div class="bed <?php echo $css_class; ?>" 
                    data-status="<?php echo $css_class; ?>"
                    data-code="<?php echo htmlspecialchars($giuong['MaGiuong']); ?>"
-                   data-name="<?php echo htmlspecialchars($giuong['HoTen'] ?? ''); ?>">
+                   data-name="<?php echo htmlspecialchars($giuong['HoTen'] ?? ''); ?>"
+                   data-mabn="<?php echo htmlspecialchars($giuong['MaBenhNhan'] ?? ''); ?>"
+                   data-gioitinh="<?php echo htmlspecialchars($giuong['GioiTinh'] ?? ''); ?>"
+                   data-ngaysinh="<?php echo htmlspecialchars($giuong['NgaySinh'] ?? ''); ?>"
+                   data-mahs="<?php echo htmlspecialchars($giuong['MaHoSo'] ?? ''); ?>"
+                   data-tentrangthai="<?php echo htmlspecialchars($giuong['TenTrangThai']); ?>">
                 <div class="bed-head">
                   <span class="bed-code"><?php echo htmlspecialchars($giuong['MaGiuong']); ?></span>
                   <span class="dot"></span>
@@ -560,8 +676,66 @@ if (isset($_GET['export']) && $_GET['export'] === 'print') {
 
 </div>
 
+<!-- MODAL CẬP NHẬT THÔNG TIN BỆNH NHÂN & GHI CHÚ -->
+<div class="modal-overlay" id="patientModal">
+  <div class="modal-box">
+    <div class="modal-header">
+      <span id="modal-title">Thông tin bệnh nhân - Giường <span id="modal-bed-code"></span></span>
+      <button class="modal-close" onclick="closeModal()">×</button>
+    </div>
+    <div class="modal-body">
+      <input type="hidden" id="modal-ma-bn">
+      
+      <div class="form-group">
+        <label>Họ và tên</label>
+        <input type="text" id="modal-ho-ten" placeholder="Nhập họ tên...">
+      </div>
+      <div class="form-group" style="display:flex; gap:10px;">
+        <div style="flex:1;">
+            <label>Giới tính</label>
+            <select id="modal-gioi-tinh">
+                <option value="Nam">Nam</option>
+                <option value="Nữ">Nữ</option>
+                <option value="Khác">Khác</option>
+            </select>
+        </div>
+        <div style="flex:1;">
+            <label>Ngày sinh</label>
+            <input type="date" id="modal-ngay-sinh">
+        </div>
+      </div>
+      <div class="form-group">
+        <label>Mã hồ sơ</label>
+        <input type="text" id="modal-ma-hs" placeholder="Nhập mã hồ sơ...">
+      </div>
+      
+      <!-- PHẦN GHI CHÚ -->
+      <div class="note-section">
+        <label style="font-size: 14px; color: #0078d4; margin-bottom: 8px;">Ghi chú bệnh nhân</label>
+        
+        <div class="form-group" style="margin-bottom: 0;">
+            <input type="hidden" id="edit-note-id" value="">
+            <textarea id="note-content" rows="3" placeholder="Nhập ghi chú cho bệnh nhân..."></textarea>
+            
+            <div class="note-actions">
+                <button type="button" class="btn btn-primary btn-sm" id="btn-save-note" onclick="saveNote()" style="flex: 1;">Lưu ghi chú</button>
+                <button type="button" class="btn btn-danger btn-sm" id="btn-delete-note" onclick="deleteNote()" style="flex: 1; display: none; background:#d13438; color:#fff;">Xóa ghi chú</button>
+            </div>
+        </div>
+      </div>
+      
+      <div id="modal-alert" style="color: #d13438; font-size: 13px; margin-top: 10px; display: none;"></div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-secondary" onclick="closeModal()">Đóng</button>
+      <button class="btn btn-primary" id="btn-save" onclick="savePatientInfo()">Lưu thông tin</button>
+    </div>
+  </div>
+</div>
+
 <script>
-var CO_QUYEN_SUA_GIUONG = <?php echo $coQuyenSuaGiuong ? 'true' : 'false'; ?>;
+var CO_QUYEN_SUA_BN = <?php echo $coQuyenSuaBN ? 'true' : 'false'; ?>;
+var CO_QUYEN_XOA_BN = <?php echo $coQuyenXoaBN ? 'true' : 'false'; ?>;
 
 document.querySelectorAll('.chip').forEach(function (chip) {
   chip.addEventListener('click', function () {
@@ -603,18 +777,214 @@ document.getElementById('search-input').addEventListener('input', function () {
   });
 });
 
+// XỬ LÝ CLICK VÀO GIƯỜNG ĐỂ MỞ MODAL
 document.querySelectorAll('.bed').forEach(function (bed) {
   bed.addEventListener('click', function () {
-    var bedCode = this.querySelector('.bed-code').textContent;
-    var bedName = this.querySelector('.bed-name').textContent;
-    var status = this.querySelector('.tag').textContent;
-    if (!CO_QUYEN_SUA_GIUONG) {
-        alert('Chi tiết giường: ' + bedCode + '\nTrạng thái: ' + status + '\nBệnh nhân: ' + bedName + '\n\n(Bạn chỉ có quyền xem)');
+    var status = this.dataset.status;
+    var maBn = this.dataset.mabn;
+    
+    if (status === 'occupied' && !CO_QUYEN_SUA_BN && !CO_QUYEN_XOA_BN) {
+        var bedCode = this.querySelector('.bed-code').textContent;
+        var bedName = this.querySelector('.bed-name').textContent;
+        alert('Chi tiết giường: ' + bedCode + '\nBệnh nhân: ' + bedName + '\n\n(Bạn chỉ có quyền xem)');
         return;
     }
-    alert('Chi tiết giường: ' + bedCode + '\nTrạng thái: ' + status + '\nBệnh nhân: ' + bedName);
+
+    if (status === 'occupied' && maBn) {
+        openPatientModal(this);
+    } else if (status !== 'occupied') {
+        alert('Giường ' + this.dataset.code + ' đang ở trạng thái: ' + this.dataset.tentrangthai);
+    }
   });
 });
+
+// HÀM MỞ MODAL
+function openPatientModal(bedElement) {
+    document.getElementById('modal-bed-code').textContent = bedElement.dataset.code;
+    document.getElementById('modal-ma-bn').value = bedElement.dataset.mabn;
+    document.getElementById('modal-ho-ten').value = bedElement.dataset.name;
+    
+    var gioiTinh = bedElement.dataset.gioitinh;
+    if (gioiTinh === 'Nam' || gioiTinh === 'Nữ') {
+        document.getElementById('modal-gioi-tinh').value = gioiTinh;
+    } else {
+        document.getElementById('modal-gioi-tinh').value = 'Khác';
+    }
+    
+    document.getElementById('modal-ngay-sinh').value = bedElement.dataset.ngaysinh || '';
+    document.getElementById('modal-ma-hs').value = bedElement.dataset.mahs || '';
+    
+    // Phân quyền hiển thị nút Lưu thông tin
+    if (!CO_QUYEN_SUA_BN) {
+        document.getElementById('btn-save').style.display = 'none';
+        document.getElementById('modal-ho-ten').disabled = true;
+        document.getElementById('modal-gioi-tinh').disabled = true;
+        document.getElementById('modal-ngay-sinh').disabled = true;
+        document.getElementById('modal-ma-hs').disabled = true;
+    } else {
+        document.getElementById('btn-save').style.display = 'inline-block';
+        document.getElementById('modal-ho-ten').disabled = false;
+        document.getElementById('modal-gioi-tinh').disabled = false;
+        document.getElementById('modal-ngay-sinh').disabled = false;
+        document.getElementById('modal-ma-hs').disabled = false;
+    }
+    
+    // Phân quyền cho phần ghi chú
+    if (!CO_QUYEN_SUA_BN) {
+        document.getElementById('note-content').disabled = true;
+        document.getElementById('btn-save-note').style.display = 'none';
+        document.getElementById('btn-delete-note').style.display = 'none';
+    } else {
+        document.getElementById('note-content').disabled = false;
+        document.getElementById('btn-save-note').style.display = 'inline-block';
+        // Nút xóa sẽ được hiển thị nếu có dữ liệu (trong hàm loadNote)
+    }
+
+    document.getElementById('modal-alert').style.display = 'none';
+    document.getElementById('patientModal').style.display = 'flex';
+    
+    // Load ghi chú
+    loadNote(bedElement.dataset.mabn);
+}
+
+function closeModal() {
+    document.getElementById('patientModal').style.display = 'none';
+}
+
+// HÀM LƯU THÔNG TIN BỆNH NHÂN
+function savePatientInfo() {
+    var maBn = document.getElementById('modal-ma-bn').value;
+    var hoTen = document.getElementById('modal-ho-ten').value;
+    var gioiTinh = document.getElementById('modal-gioi-tinh').value;
+    var ngaySinh = document.getElementById('modal-ngay-sinh').value;
+    var maHs = document.getElementById('modal-ma-hs').value;
+    var alertBox = document.getElementById('modal-alert');
+
+    if (!hoTen.trim()) {
+        alertBox.textContent = 'Vui lòng nhập họ tên bệnh nhân.';
+        alertBox.style.display = 'block';
+        return;
+    }
+
+    var btn = document.getElementById('btn-save');
+    btn.disabled = true;
+    btn.textContent = 'Đang lưu...';
+
+    var fd = new FormData();
+    fd.append('ajax_action', 'update_patient');
+    fd.append('ma_benh_nhan', maBn);
+    fd.append('ho_ten', hoTen);
+    fd.append('gioi_tinh', gioiTinh);
+    fd.append('ngay_sinh', ngaySinh);
+    fd.append('ma_ho_so', maHs);
+
+    fetch('quanlygiuongbenh.php', { method: 'POST', body: fd })
+        .then(r => r.json())
+        .then(res => {
+            if (res.ok) {
+                window.location.reload();
+            } else {
+                alertBox.textContent = res.error || 'Có lỗi xảy ra.';
+                alertBox.style.display = 'block';
+                btn.disabled = false;
+                btn.textContent = 'Lưu thông tin';
+            }
+        })
+        .catch(() => {
+            alertBox.textContent = 'Lỗi kết nối máy chủ.';
+            alertBox.style.display = 'block';
+            btn.disabled = false;
+            btn.textContent = 'Lưu thông tin';
+        });
+}
+
+// ==================== LOGIC XỬ LÝ GHI CHÚ ====================
+
+function loadNote(maBn) {
+    document.getElementById('note-content').value = '';
+    document.getElementById('edit-note-id').value = '';
+    document.getElementById('btn-delete-note').style.display = 'none';
+    
+    var fd = new FormData();
+    fd.append('ajax_action', 'get_note');
+    fd.append('ma_benh_nhan', maBn);
+
+    fetch('quanlygiuongbenh.php', { method: 'POST', body: fd })
+        .then(r => r.json())
+        .then(res => {
+            if (res.ok && res.data) {
+                document.getElementById('edit-note-id').value = res.data.MaGhiChu;
+                document.getElementById('note-content').value = res.data.NoiDung;
+                if (CO_QUYEN_XOA_BN) {
+                    document.getElementById('btn-delete-note').style.display = 'inline-block';
+                }
+            }
+        })
+        .catch(() => console.error('Lỗi tải ghi chú.'));
+}
+
+function saveNote() {
+    var maBn = document.getElementById('modal-ma-bn').value;
+    var maGhiChu = document.getElementById('edit-note-id').value;
+    var noiDung = document.getElementById('note-content').value.trim();
+
+    if (!noiDung) {
+        alert('Vui lòng nhập nội dung ghi chú.');
+        return;
+    }
+
+    var btn = document.getElementById('btn-save-note');
+    btn.disabled = true;
+    btn.textContent = 'Đang lưu...';
+
+    var fd = new FormData();
+    fd.append('ajax_action', 'save_note');
+    fd.append('ma_benh_nhan', maBn);
+    fd.append('ma_ghi_chu', maGhiChu);
+    fd.append('noi_dung', noiDung);
+
+    fetch('quanlygiuongbenh.php', { method: 'POST', body: fd })
+        .then(r => r.json())
+        .then(res => {
+            if (res.ok) {
+                alert('Đã lưu ghi chú!');
+                loadNote(maBn); // Tải lại để lấy ID mới (nếu là thêm mới)
+            } else {
+                alert(res.error || 'Có lỗi xảy ra.');
+            }
+        })
+        .catch(() => alert('Lỗi kết nối.'))
+        .finally(() => {
+            btn.disabled = false;
+            btn.textContent = 'Lưu ghi chú';
+        });
+}
+
+function deleteNote() {
+    var maGhiChu = document.getElementById('edit-note-id').value;
+    var maBn = document.getElementById('modal-ma-bn').value;
+    
+    if (!maGhiChu) return;
+    if (!confirm('Bạn có chắc chắn muốn xóa ghi chú này?')) return;
+    
+    var fd = new FormData();
+    fd.append('ajax_action', 'delete_note');
+    fd.append('ma_ghi_chu', maGhiChu);
+
+    fetch('quanlygiuongbenh.php', { method: 'POST', body: fd })
+        .then(r => r.json())
+        .then(res => {
+            if (res.ok) {
+                alert('Đã xóa ghi chú!');
+                document.getElementById('note-content').value = '';
+                document.getElementById('edit-note-id').value = '';
+                document.getElementById('btn-delete-note').style.display = 'none';
+            } else {
+                alert(res.error || 'Không thể xóa.');
+            }
+        })
+        .catch(() => alert('Lỗi kết nối.'));
+}
 </script>
 
 </body>

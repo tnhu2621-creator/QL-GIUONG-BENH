@@ -115,6 +115,8 @@ $saved_username = $_COOKIE['remember_user'] ?? '';
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Đăng nhập — Hệ thống Quản lý Giường bệnh Nội trú</title>
 <link rel="stylesheet" href="../css/dangnhap.css">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css"
+      rel="stylesheet">
 </head>
 <body>
 

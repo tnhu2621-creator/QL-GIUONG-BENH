@@ -318,3 +318,70 @@ body::before {
     padding: 10px 14px;
   }
 }
+
+/* =========================
+   RESPONSIVE - ĐIỆN THOẠI
+========================= */
+
+@media screen and (max-width: 768px) {
+    .login-container {
+        width: 100%;
+        min-height: 100vh;
+        padding: 20px 12px;
+        box-sizing: border-box;
+    }
+
+    .login-card {
+        width: 100%;
+        max-width: 450px;
+        padding: 25px 20px;
+        box-sizing: border-box;
+    }
+
+    .system-title {
+        font-size: 22px;
+    }
+
+    .hospital-name {
+        font-size: 16px;
+    }
+
+    .login-form {
+        width: 100%;
+    }
+
+    .input-wrapper input {
+        width: 100%;
+        box-sizing: border-box;
+    }
+
+    .login-footer {
+        width: 100%;
+        text-align: center;
+        font-size: 12px;
+    }
+}
+
+/* Điện thoại màn hình nhỏ */
+@media screen and (max-width: 480px) {
+    .login-card {
+        padding: 20px 15px;
+    }
+
+    .system-title {
+        font-size: 19px;
+    }
+
+    .hospital-name {
+        font-size: 14px;
+    }
+
+    .form-options {
+        flex-wrap: wrap;
+        gap: 10px;
+    }
+
+    .btn-login {
+        width: 100%;
+    }
+}

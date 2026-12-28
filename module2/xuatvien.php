@@ -1,7 +1,8 @@
 <?php
 /**
  * XUẤT VIỆN — GIẢI PHÓNG GIƯỜNG
- * 🔧 ĐÃ ĐỒNG BỘ: Lấy danh sách bệnh nhân trực tiếp từ bảng phan_giuong (khớp 100% với chuyengiuong.php)
+ * 🔧 SỬA: Giữ BenhNhanDangNoiTru trỏ về giường vừa trả sau khi đóng phan_giuong
+ *        và chuyển giường sang VỆ SINH để trang lịch sử hiện tại vẫn lấy được khoa/buồng/giường.
  */
 session_start();
 
@@ -17,8 +18,14 @@ if (!isset($_SESSION['user_id'])) {
 $ho_ten_nv = $_SESSION['ho_ten'] ?? 'Khách';
 $vai_tro_nv = $_SESSION['vai_tro'] ?? 'Nhân viên';
 
+try {
+    date_default_timezone_set(coreCauHinh($pdo, 'mui_gio', 'Asia/Ho_Chi_Minh') ?: 'Asia/Ho_Chi_Minh');
+} catch (Throwable $e) {
+    date_default_timezone_set('Asia/Ho_Chi_Minh');
+}
+
 // ==================== 🔧 ĐỌC THÔNG TIN BỆNH VIỆN TỪ CAU_HINH ====================
-$ten_benh_vien = 'Bệnh viện Đa khoa Trung ương';
+$ten_benh_vien = 'Bệnh viện Đa khoa Tâm Trí Cao Lãnh';
 $dia_chi_bv    = '';
 try {
     $st = $pdo->prepare("SELECT MaCauHinh, GiaTri FROM CAU_HINH WHERE MaCauHinh IN ('ten_benh_vien', 'dia_chi')");
@@ -62,63 +69,112 @@ if (!$is_admin) {
     }
 }
 
+$error_message = '';
+$flash_message = $_SESSION['flash_message'] ?? '';
+unset($_SESSION['flash_message']);
+
 // ==================== XỬ LÝ XUẤT VIỆN (POST) ====================
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['btn_xuat_vien'])) {
-    $ma_tiep_nhan   = intval($_POST['ma_tiep_nhan'] ?? 0);
-    $ma_giuong      = intval($_POST['ma_giuong'] ?? 0);
-    $ngay_xuat_vien = $_POST['ngay_xuat_vien'] ?? date('Y-m-d H:i:s');
-    $chan_doan_cuoi = trim($_POST['chan_doan_cuoi'] ?? '');
-    $ket_qua_dieu_tri = trim($_POST['ket_qua_dieu_tri'] ?? '');
-    $loi_dan        = trim($_POST['loi_dan'] ?? '');
-    $loai_xuat_vien = $_POST['discharge_type'] ?? 'normal';
+    $ma_tiep_nhan       = (int)($_POST['ma_tiep_nhan'] ?? 0);
+    $ma_giuong          = (int)($_POST['ma_giuong'] ?? 0);
+    $ngay_xuat_vien_raw = trim((string)($_POST['ngay_xuat_vien'] ?? ''));
+    $chan_doan_cuoi     = trim((string)($_POST['chan_doan_cuoi'] ?? ''));
+    $ket_qua_dieu_tri   = trim((string)($_POST['ket_qua_dieu_tri'] ?? ''));
+    $loi_dan            = trim((string)($_POST['loi_dan'] ?? ''));
+    $loai_xuat_vien     = trim((string)($_POST['discharge_type'] ?? ''));
 
-    // Validate
-    $stmt_check = $pdo->prepare("SELECT COUNT(*) FROM LOAI_XUAT_VIEN WHERE MaLoaiXuatVien = ? AND TrangThai = 'HOAT_DONG'");
-    $stmt_check->execute([$loai_xuat_vien]);
-    if ((int)$stmt_check->fetchColumn() === 0) {
-        $error_message = "Loại xuất viện không hợp lệ.";
-    } elseif ($ma_tiep_nhan <= 0 || $ma_giuong <= 0) {
-        $error_message = "Vui lòng chọn bệnh nhân cần xuất viện.";
-    } else {
+    $ngay_xuat_vien = date('Y-m-d H:i:s');
+    if ($ngay_xuat_vien_raw !== '') {
+        $ts = strtotime(str_replace('T', ' ', $ngay_xuat_vien_raw));
+        if ($ts === false) {
+            $error_message = "Thời gian xuất viện không hợp lệ.";
+        } else {
+            $ngay_xuat_vien = date('Y-m-d H:i:s', $ts);
+        }
+    }
+
+    if ($error_message === '' && $loai_xuat_vien !== '') {
         try {
-            $pdo->beginTransaction();
+            $stmt_check = $pdo->prepare("SELECT COUNT(*) FROM LOAI_XUAT_VIEN WHERE MaLoaiXuatVien = ? AND TrangThai = 'HOAT_DONG'");
+            $stmt_check->execute([$loai_xuat_vien]);
+            if ((int)$stmt_check->fetchColumn() === 0) {
+                $loai_xuat_vien = '';
+            }
+        } catch (Throwable $e) {
+            $loai_xuat_vien = '';
+        }
+    }
 
-            // 1. Chuyển giường sang VỆ SINH
-            $stmt = $pdo->prepare("UPDATE giuong SET TrangThai = 'VỆ SINH' WHERE MaGiuong = ?");
-            $stmt->execute([$ma_giuong]);
+    if ($error_message === '' && ($ma_tiep_nhan <= 0 || $ma_giuong <= 0)) {
+        $error_message = "Vui lòng chọn bệnh nhân và giường cần xuất viện trước khi xác nhận.";
+    }
 
-            // 2. Đóng phiếu phân giường
-            $stmt_pg = $pdo->prepare("
-                UPDATE phan_giuong
-                SET TrangThai = 'DA_TRA',
-                    ThoiGianTraGiuong = ?,
-                    NguoiTraGiuong = ?
-                WHERE MaGiuong = ? AND MaTiepNhan = ? AND TrangThai = 'DANG_SU_DUNG'
-            ");
-            $stmt_pg->execute([$ngay_xuat_vien, $_SESSION['user_id'] ?? 0, $ma_giuong, $ma_tiep_nhan]);
+    if ($error_message === '') {
+        try {
+            $nguoiThucHien = coreNguoiThucHien($pdo, isset($_SESSION['user_id']) ? (int)$_SESSION['user_id'] : null);
 
-            // 3. Cập nhật tiếp nhận: DA_XUAT_VIEN + NgayRa + LoaiXuatVien + clear giường
-            $stmt = $pdo->prepare("
-                UPDATE tiep_nhan_noi_tru
-                SET TrangThai = 'DA_XUAT_VIEN',
-                    NgayRa = ?,
-                    LoaiXuatVien = ?,
-                    BenhNhanDangNoiTru = NULL,
-                    GhiChu = CONCAT(IFNULL(GhiChu, ''), '\n[Xuất viện] ', ?)
-                WHERE MaTiepNhan = ?
-            ");
-            $ghiChuXuat = 'Chẩn đoán cuối: ' . $chan_doan_cuoi
-                        . ' | Kết quả: ' . $ket_qua_dieu_tri
-                        . ($loi_dan !== '' ? ' | Lời dặn: ' . $loi_dan : '');
-            $stmt->execute([$ngay_xuat_vien, $loai_xuat_vien, $ghiChuXuat, $ma_tiep_nhan]);
+            coreTrongGiaoDich($pdo, function () use (
+                $pdo, $ma_tiep_nhan, $ma_giuong, $ngay_xuat_vien, $nguoiThucHien,
+                $loai_xuat_vien, $chan_doan_cuoi, $ket_qua_dieu_tri, $loi_dan
+            ) {
+                $tn = coreLayTiepNhan($pdo, $ma_tiep_nhan, true);
+                if (!in_array($tn['TrangThai'], ['DANG_DIEU_TRI', 'CHO_XUAT_VIEN'], true)) {
+                    coreLoi('Lượt tiếp nhận này đã xuất viện hoặc không ở trạng thái đang nằm viện.');
+                }
 
-            $pdo->commit();
-            $_SESSION['flash_message'] = "Đã xuất viện thành công! Giường đang vệ sinh.";
+                $g = coreLayGiuong($pdo, $ma_giuong, true);
+                $now = coreBayGio($pdo);
+                $thoiGianRa = $ngay_xuat_vien > $now ? $now : $ngay_xuat_vien;
+                if ($thoiGianRa < $tn['NgayGioTiepNhan']) {
+                    $thoiGianRa = $tn['NgayGioTiepNhan'];
+                }
+
+                // 1. Đóng phiếu phân giường đang sử dụng và lấy đúng mã giường vừa trả
+                $maGiuongDong = coreDongLuotGiuong($pdo, $ma_tiep_nhan, $nguoiThucHien, $thoiGianRa, 'DA_TRA', null);
+                $giuongCanVeSinh = $maGiuongDong ?? (int)$g['MaGiuong'];
+
+                // 2. Giải phóng giường sang trạng thái VỆ SINH
+                $pdo->prepare("UPDATE GIUONG SET TrangThai = 'VỆ SINH' WHERE MaGiuong = ?")
+                    ->execute([$giuongCanVeSinh]);
+
+                // 3. Cập nhật trạng thái xuất viện & giữ BenhNhanDangNoiTru trỏ tới giường vừa trả
+                $ghiChuXuat = 'Chẩn đoán cuối: ' . ($chan_doan_cuoi !== '' ? $chan_doan_cuoi : ($tn['ChanDoanSoBo'] ?? '—'))
+                            . ($ket_qua_dieu_tri !== '' ? ' | Kết quả: ' . $ket_qua_dieu_tri : '')
+                            . ($loi_dan !== '' ? ' | Lời dặn: ' . $loi_dan : '');
+
+                $stmt = $pdo->prepare("
+                    UPDATE TIEP_NHAN_NOI_TRU
+                    SET TrangThai = 'DA_XUAT_VIEN',
+                        NgayRa = ?,
+                        LoaiXuatVien = COALESCE(?, LoaiXuatVien),
+                        BenhNhanDangNoiTru = ?,
+                        GhiChu = CONCAT(COALESCE(GhiChu, ''), '\n[Xuất viện] ', ?)
+                    WHERE MaTiepNhan = ?
+                ");
+                $stmt->execute([
+                    $thoiGianRa,
+                    $loai_xuat_vien !== '' ? $loai_xuat_vien : null,
+                    $giuongCanVeSinh,
+                    $ghiChuXuat,
+                    $ma_tiep_nhan
+                ]);
+
+                coreGhiNhatKy(
+                    $pdo,
+                    'SUA',
+                    'Giường ' . coreMaGiuongHienThi($g),
+                    'Xuất viện tiếp nhận #' . $ma_tiep_nhan . ' lúc ' . $thoiGianRa
+                );
+            });
+
+            $_SESSION['flash_message'] = "Đã xuất viện thành công và chuyển giường sang trạng thái Vệ sinh.";
             header("Location: xuatvien.php");
             exit;
 
-        } catch (PDOException $e) {
-            $pdo->rollBack();
+        } catch (NghiepVuException $e) {
+            $error_message = $e->getMessage();
+        } catch (Throwable $e) {
+            error_log('[xuatvien] Lỗi khi xuất viện: ' . $e->getMessage());
             $error_message = "Lỗi khi xuất viện: " . $e->getMessage();
         }
     }
@@ -147,21 +203,23 @@ try {
         $params_khoa_giuong[] = $khoa_tai_khoan;
     }
 
-    // 1. Thống kê - Đếm CHÍNH XÁC số bệnh nhân đang giữ giường (khớp với chuyengiuong.php)
     $stmt = $pdo->prepare("
-        SELECT COUNT(*) 
-        FROM phan_giuong pg
-        JOIN giuong g ON pg.MaGiuong = g.MaGiuong
+        SELECT COUNT(DISTINCT tn.MaBenhNhan)
+        FROM giuong g
         JOIN phong p ON g.MaPhong = p.MaPhong
         JOIN khoa k ON p.MaKhoa = k.MaKhoa
-        WHERE pg.TrangThai = 'DANG_SU_DUNG' $where_khoa_join
+        JOIN tiep_nhan_noi_tru tn
+            ON tn.BenhNhanDangNoiTru = g.MaGiuong
+           AND tn.TrangThai IN ('DANG_DIEU_TRI', 'CHO_XUAT_VIEN')
+        JOIN benh_nhan bn ON tn.MaBenhNhan = bn.MaBenhNhan
+        WHERE g.TrangThai = 'DANG_DIEU_TRI' $where_khoa_join
     ");
     $stmt->execute($params_khoa_join);
-    $tong_san_sang = $stmt->fetchColumn();
+    $tong_san_sang = (int)$stmt->fetchColumn();
 
     $stmt = $pdo->prepare("SELECT COUNT(*) FROM tiep_nhan_noi_tru WHERE TrangThai = 'DA_XUAT_VIEN' AND DATE(NgayRa) = CURDATE() $where_khoa_tn");
     $stmt->execute($params_khoa_tn);
-    $xuat_vien_hom_nay = $stmt->fetchColumn();
+    $xuat_vien_hom_nay = (int)$stmt->fetchColumn();
 
     $stmt = $pdo->prepare("
         SELECT COUNT(*) FROM giuong g
@@ -169,9 +227,8 @@ try {
         WHERE g.TrangThai = 'VỆ SINH' $where_khoa_giuong
     ");
     $stmt->execute($params_khoa_giuong);
-    $giuong_ve_sinh = $stmt->fetchColumn();
+    $giuong_ve_sinh = (int)$stmt->fetchColumn();
 
-    // 2. Danh sách Khoa
     if (!$is_admin && $khoa_tai_khoan > 0) {
         $stmt = $pdo->prepare("SELECT MaKhoa, TenKhoa FROM khoa WHERE TrangThai = 'HOAT_DONG' AND MaKhoa = ?");
         $stmt->execute([$khoa_tai_khoan]);
@@ -181,7 +238,6 @@ try {
         $ds_khoa = $stmt->fetchAll(PDO::FETCH_ASSOC);
     }
 
-    // 3. Danh sách loại xuất viện
     $ds_loai_xv = $pdo->query("
         SELECT MaLoaiXuatVien, TenLoaiXuatVien, MauSac
         FROM LOAI_XUAT_VIEN
@@ -189,7 +245,6 @@ try {
         ORDER BY ThuTu, TenLoaiXuatVien
     ")->fetchAll(PDO::FETCH_ASSOC);
 
-    // 4. Đếm số lượng bệnh nhân đã xuất viện theo từng loại (hôm nay)
     $dem_loai = [];
     $stmt = $pdo->prepare("
         SELECT LoaiXuatVien, COUNT(*) AS SoLuong
@@ -205,21 +260,26 @@ try {
         $dem_loai[$r['LoaiXuatVien']] = (int)$r['SoLuong'];
     }
 
-    // 5. 🔧 SỬA: Lấy danh sách CHUẨN XÁC giống hệt trang chuyengiuong.php
-    // (Bỏ điều kiện lọc tn.TrangThai, chỉ cần đang giữ giường là hiển thị)
     $sql_ds = "SELECT tn.MaTiepNhan, tn.MaBenhNhan, tn.NgayGioTiepNhan, tn.ChanDoanSoBo,
                       tn.BacSiTiepNhan, tn.MaKhoa, tn.TrangThai,
                       bn.HoTen, bn.GioiTinh, bn.NgaySinh, bn.MaHoSo, bn.CCCD, bn.SoDienThoai,
-                      g.MaGiuong, p.TenPhong, k.TenKhoa, pg.ThoiGianNhanGiuong
-               FROM phan_giuong pg
-               JOIN tiep_nhan_noi_tru tn ON pg.MaTiepNhan = tn.MaTiepNhan
-               JOIN benh_nhan bn ON pg.MaBenhNhan = bn.MaBenhNhan
-               LEFT JOIN giuong g ON pg.MaGiuong = g.MaGiuong
-               LEFT JOIN phong p ON g.MaPhong = p.MaPhong
-               LEFT JOIN khoa k ON p.MaKhoa = k.MaKhoa
-               WHERE pg.TrangThai = 'DANG_SU_DUNG' 
+                      g.MaGiuong, p.SoPhong, p.TenPhong, k.TenKhoa,
+                      CONCAT(p.SoPhong, '-', LPAD(g.SoGiuong, 2, '0')) AS MaGiuongHienThi,
+                      COALESCE(pg.ThoiGianNhanGiuong, tn.NgayGioTiepNhan) AS ThoiGianNhanGiuong
+               FROM giuong g
+               JOIN phong p ON g.MaPhong = p.MaPhong
+               JOIN khoa k ON p.MaKhoa = k.MaKhoa
+               JOIN tiep_nhan_noi_tru tn
+                   ON tn.BenhNhanDangNoiTru = g.MaGiuong
+                  AND tn.TrangThai IN ('DANG_DIEU_TRI', 'CHO_XUAT_VIEN')
+               JOIN benh_nhan bn ON tn.MaBenhNhan = bn.MaBenhNhan
+               LEFT JOIN phan_giuong pg
+                   ON pg.MaGiuong = g.MaGiuong
+                  AND pg.MaTiepNhan = tn.MaTiepNhan
+                  AND pg.TrangThai = 'DANG_SU_DUNG'
+               WHERE g.TrangThai = 'DANG_DIEU_TRI'
                $where_khoa_join
-               ORDER BY pg.ThoiGianNhanGiuong DESC";
+               ORDER BY ThoiGianNhanGiuong DESC";
     $stmt = $pdo->prepare($sql_ds);
     $stmt->execute($params_khoa_join);
     $ds_benh_nhan = $stmt->fetchAll(PDO::FETCH_ASSOC);
@@ -230,7 +290,6 @@ try {
     die("Lỗi truy vấn CSDL: " . $e->getMessage());
 }
 
-// ==================== CÁC HÀM HỖ TRỢ ====================
 function tinhTuoi($ngay_sinh) {
     if (empty($ngay_sinh) || $ngay_sinh === '0000-00-00') return 'N/A';
     return (new DateTime($ngay_sinh))->diff(new DateTime('today'))->y;
@@ -247,7 +306,6 @@ function getInitials($name) {
     return mb_substr($name, 0, 2, 'UTF-8');
 }
 
-// ==================== XỬ LÝ IN DANH SÁCH (PRINT VIEW) ====================
 if (isset($_GET['export']) && $_GET['export'] === 'print') {
     $ten_khoa_in = $is_admin ? 'Tất cả khoa' : ($user_ten_khoa ?: 'Khoa');
     ?>
@@ -332,7 +390,7 @@ if (isset($_GET['export']) && $_GET['export'] === 'print') {
       <td><strong><?php echo htmlspecialchars($bn['HoTen']); ?></strong></td>
       <td class="center"><?php echo $tuoi; ?></td>
       <td class="center"><?php echo htmlspecialchars($bn['GioiTinh']); ?></td>
-      <td class="center"><?php echo htmlspecialchars($bn['MaGiuong'] ?? '—'); ?></td>
+      <td class="center"><?php echo htmlspecialchars($bn['MaGiuongHienThi'] ?? $bn['MaGiuong'] ?? '—'); ?></td>
       <td><?php echo htmlspecialchars($bn['TenKhoa'] ?? '—'); ?></td>
       <td class="center"><?php echo date('d/m/Y', strtotime($bn['ThoiGianNhanGiuong'] ?? $bn['NgayGioTiepNhan'])); ?></td>
       <td class="center"><?php echo $so_ngay; ?></td>
@@ -379,7 +437,11 @@ if (isset($_GET['export']) && $_GET['export'] === 'print') {
 <link rel="stylesheet" href="../css/xuatvien.css">
 <script src="../js/menu-loader.js" defer></script>
 <style>
+  .sidebar .tree li.filter-item { cursor: pointer; }
   .sidebar .tree li.filter-item.static { cursor: default; pointer-events: none; }
+  .xv-alert { padding: 10px 14px; border-radius: 6px; margin-bottom: 12px; font-size: 13px; font-weight: 500; }
+  .xv-alert.error { background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; }
+  .xv-alert.success { background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0; }
 </style>
 </head>
 <body>
@@ -402,27 +464,27 @@ if (isset($_GET['export']) && $_GET['export'] === 'print') {
   <div id="menu-placeholder"></div>
 
   <div class="toolbar">
-    <button class="tbtn tbtn-primary" id="btn-xac-nhan">
+    <button type="button" class="tbtn tbtn-primary" id="btn-xac-nhan">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
         <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
         <polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/>
       </svg>
       Xác nhận xuất viện
     </button>
-    <button class="tbtn" id="btn-huy">
+    <button type="button" class="tbtn" id="btn-huy">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
         <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
       </svg>
       Hủy
     </button>
     <div class="tsep"></div>
-    <button class="tbtn" onclick="window.location.href='lichsusudunggiuong.php'">
+    <button type="button" class="tbtn" onclick="window.location.href='lichsusudunggiuong.php'">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
         <circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>
       </svg>
       Lịch sử xuất viện
     </button>
-    <button class="tbtn" onclick="window.open('xuatvien.php?export=print', '_blank')">
+    <button type="button" class="tbtn" onclick="window.open('xuatvien.php?export=print', '_blank')">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
         <polyline points="6 9 6 2 18 2 18 9"/>
         <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/>
@@ -431,7 +493,7 @@ if (isset($_GET['export']) && $_GET['export'] === 'print') {
       In danh sách
     </button>
     <div class="tsep"></div>
-    <button class="tbtn" onclick="window.location.reload();">
+    <button type="button" class="tbtn" onclick="window.location.reload();">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
         <polyline points="23 4 23 10 17 10"/>
         <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
@@ -445,18 +507,18 @@ if (isset($_GET['export']) && $_GET['export'] === 'print') {
     <aside class="sidebar">
       <div class="sidebar-section">
         <div class="side-title">Khoa</div>
-        <ul class="tree">
+        <ul class="tree" id="sidebar-khoa-list">
           <?php if ($is_admin): ?>
-            <li class="active"><span>Tất cả khoa</span><span class="count"><?php echo $tong_san_sang; ?></span></li>
+            <li class="filter-item active" data-khoa=""><span>Tất cả khoa</span><span class="count"><?php echo $tong_san_sang; ?></span></li>
           <?php endif; ?>
-          
-          <?php foreach ($ds_khoa as $khoa): 
+
+          <?php foreach ($ds_khoa as $khoa):
               $count = 0;
               foreach ($ds_benh_nhan as $bn) {
-                  if ($bn['MaKhoa'] == $khoa['MaKhoa']) $count++;
+                  if (($bn['TenKhoa'] ?? '') === $khoa['TenKhoa']) $count++;
               }
           ?>
-            <li class="<?php echo !$is_admin ? 'active static' : ''; ?>">
+            <li class="filter-item <?php echo !$is_admin ? 'active static' : ''; ?>" data-khoa="<?php echo htmlspecialchars($khoa['TenKhoa']); ?>">
               <span><?php echo htmlspecialchars($khoa['TenKhoa']); ?></span>
               <span class="count"><?php echo $count; ?></span>
             </li>
@@ -472,7 +534,7 @@ if (isset($_GET['export']) && $_GET['export'] === 'print') {
             <span>Tất cả</span>
             <span class="count"><?php echo $xuat_vien_hom_nay; ?></span>
           </li>
-          <?php foreach ($ds_loai_xv as $loai): 
+          <?php foreach ($ds_loai_xv as $loai):
               $soLuong = $dem_loai[$loai['MaLoaiXuatVien']] ?? 0;
           ?>
             <li>
@@ -512,6 +574,13 @@ if (isset($_GET['export']) && $_GET['export'] === 'print') {
           </button>
         </div>
       </div>
+
+      <?php if ($error_message !== ''): ?>
+        <div class="xv-alert error"><?php echo htmlspecialchars($error_message); ?></div>
+      <?php endif; ?>
+      <?php if ($flash_message !== ''): ?>
+        <div class="xv-alert success"><?php echo htmlspecialchars($flash_message); ?></div>
+      <?php endif; ?>
 
       <div class="stats">
         <div class="stat total">
@@ -553,38 +622,29 @@ if (isset($_GET['export']) && $_GET['export'] === 'print') {
       <div class="filter-bar">
         <div class="filter-group">
           <label>Ngày xuất viện</label>
-          <input type="date" value="<?php echo date('Y-m-d'); ?>">
+          <input type="date" id="filter-ngay" value="<?php echo date('Y-m-d'); ?>">
         </div>
         <div class="filter-group">
           <label>Khoa</label>
           <?php if (!$is_admin && $khoa_tai_khoan > 0): ?>
-              <input type="text" value="<?php echo htmlspecialchars($user_ten_khoa); ?>" disabled style="background:#f3f3f3;color:#444;">
+              <input type="text" id="filter-khoa" value="<?php echo htmlspecialchars($user_ten_khoa); ?>" disabled style="background:#f3f3f3;color:#444;">
           <?php else: ?>
-              <select>
-                <option>Tất cả khoa</option>
+              <select id="filter-khoa">
+                <option value="">Tất cả khoa</option>
                 <?php foreach ($ds_khoa as $khoa): ?>
-                  <option><?php echo htmlspecialchars($khoa['TenKhoa']); ?></option>
+                  <option value="<?php echo htmlspecialchars($khoa['TenKhoa']); ?>"><?php echo htmlspecialchars($khoa['TenKhoa']); ?></option>
                 <?php endforeach; ?>
               </select>
           <?php endif; ?>
         </div>
         <div class="filter-group">
-          <label>Loại xuất viện</label>
-          <select>
-            <option>Tất cả loại</option>
-            <?php foreach ($ds_loai_xv as $loai): ?>
-              <option><?php echo htmlspecialchars($loai['TenLoaiXuatVien']); ?></option>
-            <?php endforeach; ?>
-          </select>
-        </div>
-        <div class="filter-group">
           <label>Tìm kiếm</label>
           <div class="search-input">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-            <input type="text" placeholder="Tên, mã BN...">
+            <input type="text" id="search-input" placeholder="Tên, mã BN, giường...">
           </div>
         </div>
-        <button class="btn btn-primary">
+        <button type="button" class="btn btn-primary" id="btn-loc">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>
           Lọc
         </button>
@@ -596,34 +656,37 @@ if (isset($_GET['export']) && $_GET['export'] === 'print') {
           <div class="panel-head">
             <div class="panel-head-left">
               <h3>Bệnh nhân đang nằm viện</h3>
-              <span class="badge-count"><?php echo count($ds_benh_nhan); ?></span>
+              <span class="badge-count" id="ds-count"><?php echo count($ds_benh_nhan); ?></span>
             </div>
           </div>
 
-          <div class="patient-list">
+          <div class="patient-list" id="patient-list">
             <?php if (empty($ds_benh_nhan)): ?>
                 <p style="padding: 20px; text-align: center; color: #666;">Không có bệnh nhân nào đang nằm viện.</p>
             <?php else: ?>
-                <?php $first = true; foreach ($ds_benh_nhan as $bn): 
+                <?php $first = true; foreach ($ds_benh_nhan as $bn):
                     $tuoi = tinhTuoi($bn['NgaySinh']);
                     $so_ngay = tinhSoNgay($bn['ThoiGianNhanGiuong'] ?? $bn['NgayGioTiepNhan']);
                     $initials = getInitials($bn['HoTen']);
                     $is_ready = ($bn['TrangThai'] === 'CHO_XUAT_VIEN');
+                    $ma_giuong_ht = $bn['MaGiuongHienThi'] ?? $bn['MaGiuong'];
                 ?>
-                <div class="patient-item ready <?php echo $first ? 'selected' : ''; ?>" 
-                     data-ma-tiep-nhan="<?php echo $bn['MaTiepNhan']; ?>"
-                     data-ma-benh-nhan="<?php echo $bn['MaBenhNhan']; ?>"
+                <div class="patient-item ready <?php echo $first ? 'selected' : ''; ?>"
+                     data-khoa="<?php echo htmlspecialchars($bn['TenKhoa'] ?? ''); ?>"
+                     data-ma-tiep-nhan="<?php echo (int)$bn['MaTiepNhan']; ?>"
+                     data-ma-benh-nhan="<?php echo (int)$bn['MaBenhNhan']; ?>"
                      data-ho-ten="<?php echo htmlspecialchars($bn['HoTen']); ?>"
                      data-ma-ho-so="<?php echo htmlspecialchars($bn['MaHoSo']); ?>"
-                     data-ngay-sinh="<?php echo $bn['NgaySinh']; ?>"
-                     data-gioi-tinh="<?php echo $bn['GioiTinh']; ?>"
-                     data-ma-giuong="<?php echo $bn['MaGiuong']; ?>"
+                     data-ngay-sinh="<?php echo htmlspecialchars($bn['NgaySinh']); ?>"
+                     data-gioi-tinh="<?php echo htmlspecialchars($bn['GioiTinh']); ?>"
+                     data-ma-giuong="<?php echo (int)$bn['MaGiuong']; ?>"
+                     data-ma-giuong-ht="<?php echo htmlspecialchars($ma_giuong_ht); ?>"
                      data-ten-phong="<?php echo htmlspecialchars($bn['TenPhong'] ?? '—'); ?>"
                      data-ten-khoa="<?php echo htmlspecialchars($bn['TenKhoa'] ?? '—'); ?>"
-                     data-ngay-vao="<?php echo $bn['ThoiGianNhanGiuong'] ?? $bn['NgayGioTiepNhan']; ?>"
+                     data-ngay-vao="<?php echo htmlspecialchars($bn['ThoiGianNhanGiuong'] ?? $bn['NgayGioTiepNhan']); ?>"
                      data-bac-si="<?php echo htmlspecialchars($bn['BacSiTiepNhan'] ?? '—'); ?>"
                      data-chan-doan="<?php echo htmlspecialchars($bn['ChanDoanSoBo'] ?? '—'); ?>"
-                     data-so-ngay="<?php echo $so_ngay; ?>">
+                     data-so-ngay="<?php echo (int)$so_ngay; ?>">
                   <div class="patient-avatar ready"><?php echo $initials; ?></div>
                   <div class="patient-info">
                     <div class="patient-name-row">
@@ -643,7 +706,7 @@ if (isset($_GET['export']) && $_GET['export'] === 'print') {
                     <div class="patient-meta"><?php echo htmlspecialchars($bn['GioiTinh']); ?> · <?php echo $tuoi; ?> tuổi · HS <?php echo htmlspecialchars($bn['MaHoSo']); ?></div>
                     <div class="patient-tags">
                       <span class="tag-bed">
-                        <?php echo htmlspecialchars($bn['MaGiuong'] ?? '—'); ?> · <?php echo htmlspecialchars($bn['TenPhong'] ?? '—'); ?>
+                        <?php echo htmlspecialchars($ma_giuong_ht); ?> · <?php echo htmlspecialchars($bn['TenPhong'] ?? '—'); ?>
                       </span>
                       <span class="tag-dept-sm"><?php echo htmlspecialchars($bn['TenKhoa'] ?? '—'); ?></span>
                     </div>
@@ -655,6 +718,7 @@ if (isset($_GET['export']) && $_GET['export'] === 'print') {
                 </div>
                 <?php $first = false; endforeach; ?>
             <?php endif; ?>
+            <p id="empty-filter-msg" style="display:none; padding: 20px; text-align: center; color: #666;">Không tìm thấy bệnh nhân phù hợp với điều kiện lọc.</p>
           </div>
         </div>
 
@@ -666,7 +730,8 @@ if (isset($_GET['export']) && $_GET['export'] === 'print') {
             <span class="panel-badge" id="badge-ma-bn"><?php echo $bn_mac_dinh ? htmlspecialchars($bn_mac_dinh['MaHoSo']) : 'Chưa chọn'; ?></span>
           </div>
 
-          <form class="panel-body" method="POST" action="xuatvien.php">
+          <form class="panel-body" id="form-xuatvien-submit" method="POST" action="xuatvien.php">
+            <input type="hidden" name="btn_xuat_vien" value="1">
             <input type="hidden" name="ma_tiep_nhan" id="input-ma-tiep-nhan" value="<?php echo $bn_mac_dinh['MaTiepNhan'] ?? ''; ?>">
             <input type="hidden" name="ma_giuong" id="input-ma-giuong" value="<?php echo $bn_mac_dinh['MaGiuong'] ?? ''; ?>">
 
@@ -698,7 +763,7 @@ if (isset($_GET['export']) && $_GET['export'] === 'print') {
                 </div>
                 <div class="treatment-item">
                   <div class="treatment-label">Buồng / Giường</div>
-                  <div class="treatment-value" id="tv-buong-giuong"><?php echo $bn_mac_dinh ? htmlspecialchars(($bn_mac_dinh['TenPhong'] ?? '—') . ' · ' . $bn_mac_dinh['MaGiuong']) : ''; ?></div>
+                  <div class="treatment-value" id="tv-buong-giuong"><?php echo $bn_mac_dinh ? htmlspecialchars(($bn_mac_dinh['TenPhong'] ?? '—') . ' · ' . ($bn_mac_dinh['MaGiuongHienThi'] ?? $bn_mac_dinh['MaGiuong'])) : ''; ?></div>
                 </div>
                 <div class="treatment-item">
                   <div class="treatment-label">Ngày vào viện</div>
@@ -744,7 +809,7 @@ if (isset($_GET['export']) && $_GET['export'] === 'print') {
             <div class="form-row">
               <div class="form-group">
                 <label>Thời gian xuất viện <span class="req">*</span></label>
-                <input type="datetime-local" name="ngay_xuat_vien" value="<?php echo date('Y-m-d\TH:i'); ?>" required>
+                <input type="datetime-local" name="ngay_xuat_vien" value="<?php echo date('Y-m-d\TH:i:s'); ?>" step="1" required>
               </div>
               <div class="form-group">
                 <label>Người xác nhận</label>
@@ -780,7 +845,7 @@ if (isset($_GET['export']) && $_GET['export'] === 'print') {
             <div class="bed-release-card">
               <div class="bed-release-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12h20"/><path d="M4 12V8a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v4"/><path d="M2 18h20"/></svg></div>
               <div class="bed-release-info">
-                <div class="bed-release-code" id="bed-release-code"><?php echo $bn_mac_dinh ? htmlspecialchars($bn_mac_dinh['MaGiuong']) : '---'; ?></div>
+                <div class="bed-release-code" id="bed-release-code"><?php echo $bn_mac_dinh ? htmlspecialchars($bn_mac_dinh['MaGiuongHienThi'] ?? $bn_mac_dinh['MaGiuong']) : '---'; ?></div>
                 <div class="bed-release-meta" id="bed-release-meta"><?php echo $bn_mac_dinh ? htmlspecialchars(($bn_mac_dinh['TenPhong'] ?? '—') . ' · ' . ($bn_mac_dinh['TenKhoa'] ?? '—')) : '---'; ?></div>
               </div>
               <div class="bed-release-arrow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg></div>
@@ -803,7 +868,7 @@ if (isset($_GET['export']) && $_GET['export'] === 'print') {
                 Khi xác nhận xuất viện, hệ thống sẽ:
                 <ul>
                   <li>Đánh dấu bệnh nhân <strong id="warn-ten-bn"><?php echo $bn_mac_dinh ? htmlspecialchars($bn_mac_dinh['HoTen']) : ''; ?></strong> đã xuất viện</li>
-                  <li>Đổi trạng thái giường <strong id="warn-ma-giuong"><?php echo $bn_mac_dinh ? htmlspecialchars($bn_mac_dinh['MaGiuong']) : ''; ?></strong> sang <strong>"Vệ sinh"</strong></li>
+                  <li>Đổi trạng thái giường <strong id="warn-ma-giuong"><?php echo $bn_mac_dinh ? htmlspecialchars($bn_mac_dinh['MaGiuongHienThi'] ?? $bn_mac_dinh['MaGiuong']) : ''; ?></strong> sang <strong>"Vệ sinh"</strong></li>
                   <li>Nhân viên vệ sinh cần xử lý trước khi giường được dùng lại</li>
                   <li>In giấy ra viện và bàn giao cho bệnh nhân</li>
                   <li>Ghi nhận vào lịch sử biến động</li>
@@ -813,7 +878,7 @@ if (isset($_GET['export']) && $_GET['export'] === 'print') {
 
             <div class="form-actions">
               <button type="button" class="btn btn-secondary" onclick="window.location.reload();">Hủy</button>
-              <button type="submit" name="btn_xuat_vien" class="btn btn-primary">
+              <button type="submit" name="btn_xuat_vien" value="1" class="btn btn-primary" id="btn-submit-form">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" width="14" height="14">
                   <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
                   <polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/>
@@ -840,50 +905,149 @@ if (isset($_GET['export']) && $_GET['export'] === 'print') {
     </div>
     <div class="spacer"></div>
     <div class="sb-item">NV: <?php echo htmlspecialchars($ho_ten_nv); ?> — <?php echo htmlspecialchars($vai_tro_nv); ?></div>
-    <div class="sb-item"><?php echo date('d/m/Y H:i'); ?></div>
+    <div class="sb-item" id="realtime-clock"><?php echo date('d/m/Y H:i:s'); ?></div>
   </footer>
 
 </div>
 
 <script>
-document.querySelectorAll('.patient-item').forEach(function (item) {
+function normalizeText(str) {
+  return (str || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .trim();
+}
+
+function selectPatientItem(item) {
+  if (!item) return;
+  document.querySelectorAll('.patient-item').forEach(function (i) { i.classList.remove('selected'); });
+  item.classList.add('selected');
+
+  var maTiepNhan = item.getAttribute('data-ma-tiep-nhan');
+  var hoTen = item.getAttribute('data-ho-ten');
+  var maHoSo = item.getAttribute('data-ma-ho-so');
+  var ngaySinh = item.getAttribute('data-ngay-sinh');
+  var gioiTinh = item.getAttribute('data-gioi-tinh');
+  var maGiuong = item.getAttribute('data-ma-giuong');
+  var maGiuongHt = item.getAttribute('data-ma-giuong-ht') || maGiuong;
+  var tenPhong = item.getAttribute('data-ten-phong');
+  var tenKhoa = item.getAttribute('data-ten-khoa');
+  var ngayVao = item.getAttribute('data-ngay-vao');
+  var bacSi = item.getAttribute('data-bac-si');
+  var chanDoan = item.getAttribute('data-chan-doan');
+  var soNgay = item.getAttribute('data-so-ngay');
+
+  document.getElementById('badge-ma-bn').textContent = maHoSo;
+  document.getElementById('input-ma-tiep-nhan').value = maTiepNhan;
+  document.getElementById('input-ma-giuong').value = maGiuong;
+  document.getElementById('input-ma-bn').value = maHoSo;
+  document.getElementById('input-ho-ten').value = hoTen;
+  document.getElementById('input-ngay-sinh').value = ngaySinh;
+  document.getElementById('input-gioi-tinh').value = gioiTinh;
+  document.getElementById('tv-khoa').textContent = tenKhoa;
+  document.getElementById('tv-buong-giuong').textContent = tenPhong + ' · ' + maGiuongHt;
+  document.getElementById('tv-ngay-vao').textContent = ngayVao;
+  document.getElementById('tv-so-ngay').textContent = soNgay + ' ngày';
+  document.getElementById('tv-bac-si').textContent = bacSi;
+  document.querySelector('textarea[name="chan_doan_cuoi"]').value = chanDoan;
+  document.getElementById('bed-release-code').textContent = maGiuongHt;
+  document.getElementById('bed-release-meta').textContent = tenPhong + ' · ' + tenKhoa;
+  document.getElementById('warn-ten-bn').textContent = hoTen;
+  document.getElementById('warn-ma-giuong').textContent = maGiuongHt;
+}
+
+function applyFilters() {
+  var khoaEl = document.getElementById('filter-khoa');
+  var searchEl = document.getElementById('search-input');
+
+  var khoaFilter = khoaEl ? (khoaEl.value || '').trim() : '';
+  var keyword = normalizeText(searchEl ? searchEl.value : '');
+
+  var visibleCount = 0;
+  var firstVisible = null;
+
+  document.querySelectorAll('#patient-list .patient-item').forEach(function (item) {
+    var itemKhoa = (item.getAttribute('data-khoa') || '').trim();
+    var searchableText = normalizeText([
+      item.getAttribute('data-ho-ten'),
+      item.getAttribute('data-ma-ho-so'),
+      item.getAttribute('data-ma-giuong-ht'),
+      item.getAttribute('data-ten-phong'),
+      item.getAttribute('data-ten-khoa'),
+      item.textContent
+    ].join(' '));
+
+    var matchKhoa = (!khoaFilter || khoaFilter === 'Tất cả khoa' || itemKhoa === khoaFilter);
+    var matchSearch = (!keyword || searchableText.indexOf(keyword) !== -1);
+
+    var show = matchKhoa && matchSearch;
+    item.style.display = show ? '' : 'none';
+
+    if (show) {
+      visibleCount++;
+      if (!firstVisible) firstVisible = item;
+    }
+  });
+
+  var badgeCount = document.getElementById('ds-count');
+  if (badgeCount) badgeCount.textContent = visibleCount;
+
+  var emptyMsg = document.getElementById('empty-filter-msg');
+  if (emptyMsg) emptyMsg.style.display = (visibleCount === 0) ? '' : 'none';
+
+  var currentSelected = document.querySelector('#patient-list .patient-item.selected');
+  if (firstVisible) {
+    if (!currentSelected || currentSelected.style.display === 'none') {
+      selectPatientItem(firstVisible);
+    }
+  }
+}
+
+document.querySelectorAll('#patient-list .patient-item').forEach(function (item) {
   item.addEventListener('click', function () {
-    document.querySelectorAll('.patient-item').forEach(function (i) { i.classList.remove('selected'); });
-    this.classList.add('selected');
-
-    var maTiepNhan = this.getAttribute('data-ma-tiep-nhan');
-    var hoTen = this.getAttribute('data-ho-ten');
-    var maHoSo = this.getAttribute('data-ma-ho-so');
-    var ngaySinh = this.getAttribute('data-ngay-sinh');
-    var gioiTinh = this.getAttribute('data-gioi-tinh');
-    var maGiuong = this.getAttribute('data-ma-giuong');
-    var tenPhong = this.getAttribute('data-ten-phong');
-    var tenKhoa = this.getAttribute('data-ten-khoa');
-    var ngayVao = this.getAttribute('data-ngay-vao');
-    var bacSi = this.getAttribute('data-bac-si');
-    var chanDoan = this.getAttribute('data-chan-doan');
-    var soNgay = this.getAttribute('data-so-ngay');
-
-    document.getElementById('badge-ma-bn').textContent = maHoSo;
-    document.getElementById('input-ma-tiep-nhan').value = maTiepNhan;
-    document.getElementById('input-ma-giuong').value = maGiuong;
-    document.getElementById('input-ma-bn').value = maHoSo;
-    document.getElementById('input-ho-ten').value = hoTen;
-    document.getElementById('input-ngay-sinh').value = ngaySinh;
-    document.getElementById('input-gioi-tinh').value = gioiTinh;
-    document.getElementById('tv-khoa').textContent = tenKhoa;
-    document.getElementById('tv-buong-giuong').textContent = tenPhong + ' · ' + maGiuong;
-    document.getElementById('tv-ngay-vao').textContent = ngayVao;
-    document.getElementById('tv-so-ngay').textContent = soNgay + ' ngày';
-    document.getElementById('tv-bac-si').textContent = bacSi;
-    document.querySelector('textarea[name="chan_doan_cuoi"]').value = chanDoan;
-    document.getElementById('bed-release-code').textContent = maGiuong;
-    document.getElementById('bed-release-meta').textContent = tenPhong + ' · ' + tenKhoa;
-    document.getElementById('warn-ten-bn').textContent = hoTen;
-    document.getElementById('warn-ma-giuong').textContent = maGiuong;
-    showToast('Đã chọn: ' + hoTen);
+    selectPatientItem(this);
+    showToast('Đã chọn: ' + this.getAttribute('data-ho-ten'));
   });
 });
+
+var filterKhoaSelect = document.getElementById('filter-khoa');
+if (filterKhoaSelect && filterKhoaSelect.tagName === 'SELECT') {
+  filterKhoaSelect.addEventListener('change', function () {
+    var val = this.value;
+    document.querySelectorAll('#sidebar-khoa-list .filter-item').forEach(function (li) {
+      li.classList.toggle('active', (li.getAttribute('data-khoa') || '') === val);
+    });
+    applyFilters();
+  });
+}
+
+document.querySelectorAll('#sidebar-khoa-list .filter-item:not(.static)').forEach(function (li) {
+  li.addEventListener('click', function () {
+    document.querySelectorAll('#sidebar-khoa-list .filter-item').forEach(function (item) {
+      item.classList.remove('active');
+    });
+    this.classList.add('active');
+
+    var khoaVal = this.getAttribute('data-khoa') || '';
+    var sel = document.getElementById('filter-khoa');
+    if (sel && sel.tagName === 'SELECT') {
+      sel.value = khoaVal;
+    }
+    applyFilters();
+  });
+});
+
+var searchInputEl = document.getElementById('search-input');
+if (searchInputEl) {
+  searchInputEl.addEventListener('input', applyFilters);
+}
+
+var btnLocEl = document.getElementById('btn-loc');
+if (btnLocEl) {
+  btnLocEl.addEventListener('click', applyFilters);
+}
 
 document.querySelectorAll('.radio-opt').forEach(function (opt) {
   opt.addEventListener('click', function () {
@@ -899,10 +1063,20 @@ document.getElementById('btn-huy').addEventListener('click', function () {
 
 document.getElementById('btn-xac-nhan').addEventListener('click', function () {
   var maGV = document.getElementById('input-ma-giuong').value;
-  if (!maGV) { alert('Vui lòng chọn bệnh nhân trước!'); return; }
+  var maTN = document.getElementById('input-ma-tiep-nhan').value;
+  if (!maGV || !maTN) { alert('Vui lòng chọn bệnh nhân trước!'); return; }
   var hoTen = document.getElementById('input-ho-ten').value;
   if (confirm('Xác nhận xuất viện cho bệnh nhân: ' + hoTen + '?')) {
-    document.querySelector('button[name="btn_xuat_vien"]').click();
+    document.getElementById('form-xuatvien-submit').submit();
+  }
+});
+
+document.getElementById('form-xuatvien-submit').addEventListener('submit', function (e) {
+  var maGV = document.getElementById('input-ma-giuong').value;
+  var maTN = document.getElementById('input-ma-tiep-nhan').value;
+  if (!maGV || !maTN) {
+    e.preventDefault();
+    alert('Vui lòng chọn bệnh nhân trước khi xuất viện!');
   }
 });
 
@@ -917,9 +1091,31 @@ function showToast(message) {
   setTimeout(function () { toast.classList.remove('show'); setTimeout(function () { toast.remove(); }, 300); }, 2200);
 }
 
+var flashText = <?php echo json_encode($flash_message, JSON_UNESCAPED_UNICODE); ?>;
+if (flashText) {
+  showToast(flashText);
+}
+
+var clockEl = document.getElementById('realtime-clock');
+if (clockEl) {
+  function pad2(n) { return String(n).padStart(2, '0'); }
+  function updateClock() {
+    var now = new Date();
+    clockEl.textContent =
+      pad2(now.getDate()) + '/' +
+      pad2(now.getMonth() + 1) + '/' +
+      now.getFullYear() + ' ' +
+      pad2(now.getHours()) + ':' +
+      pad2(now.getMinutes()) + ':' +
+      pad2(now.getSeconds());
+  }
+  updateClock();
+  setInterval(updateClock, 1000);
+}
+
 document.addEventListener('DOMContentLoaded', function() {
     var firstItem = document.querySelector('.patient-item.selected');
-    if (firstItem) firstItem.click();
+    if (firstItem) selectPatientItem(firstItem);
 });
 </script>
 

@@ -1242,7 +1242,8 @@ $hide_turnover = ($filter_metric != 'all' && $filter_metric != 'luan_chuyen') ? 
     <div class="sb-item">Tuần: <strong><?php echo $week_number; ?>/<?php echo $year; ?></strong> · Khoa: <strong><?php echo $ten_khoa_hien_tai; ?></strong> · Công suất TB: <strong><?php echo number_format($cong_suat_tb, 1, ',', '.'); ?>%</strong></div>
     <div class="spacer"></div>
     <div class="sb-item">NV: <?php echo htmlspecialchars($ho_ten_nv); ?> — <?php echo htmlspecialchars($vai_tro_nv); ?></div>
-    <div class="sb-item"><?php echo date('d/m/Y H:i'); ?></div>
+    <!-- 🔧 ĐÃ SỬA: Thêm id="realtime-clock" để đồng hồ chạy thời gian thực -->
+    <div class="sb-item" id="realtime-clock"><?php echo date('d/m/Y H:i:s'); ?></div>
   </footer>
 
 </div>
@@ -1319,6 +1320,24 @@ document.querySelectorAll('.row-action').forEach(function (btn) {
     alert('Mở trang chi tiết: ' + deptName);
   });
 });
+
+// 🔧 ĐỒNG HỒ THỜI GIAN THỰC (#realtime-clock)
+var clockEl = document.getElementById('realtime-clock');
+if (clockEl) {
+  function pad2(n) { return String(n).padStart(2, '0'); }
+  function updateClock() {
+    var now = new Date();
+    clockEl.textContent =
+      pad2(now.getDate()) + '/' +
+      pad2(now.getMonth() + 1) + '/' +
+      now.getFullYear() + ' ' +
+      pad2(now.getHours()) + ':' +
+      pad2(now.getMinutes()) + ':' +
+      pad2(now.getSeconds());
+  }
+  updateClock();
+  setInterval(updateClock, 1000);
+}
 </script>
 
 </body>

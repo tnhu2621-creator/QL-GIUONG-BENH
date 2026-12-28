@@ -4,6 +4,8 @@
  * 🔧 SỬA: Đọc tên + địa chỉ bệnh viện từ bảng CAU_HINH
  *        (đồng bộ với trang Cấu hình hệ thống)
  * 🔧 SỬA LẦN 2: Áp dụng font Times New Roman cho cả file xuất Excel và PDF
+ * 🔧 SỬA LẦN 3: Sửa lỗi Timeline và nút Lọc nhanh để lọc đúng theo khoảng ngày (from -> to) và khoa
+ * 🔧 SỬA LẦN 4: Biểu đồ công suất mặc định theo ngày, tự thích ứng khi lọc theo khoảng thời gian dài (tuần/tháng)
  */
 session_start();
 
@@ -49,6 +51,31 @@ $from_date = $from_dt->format('Y-m-d');
 $to_date = $to_dt->format('Y-m-d');
 $today = date('Y-m-d');
 
+$timeline_range_label = ($from_date === $to_date)
+    ? $from_dt->format('d/m/Y')
+    : ($from_dt->format('d/m/Y') . ' đến ' . $to_dt->format('d/m/Y'));
+
+// Xác định quick-chip đang active dựa trên from/to
+$active_chip = 'custom';
+$yesterday = date('Y-m-d', strtotime('-1 day'));
+$day_of_week = intval(date('N')); // 1 = T2 .. 7 = CN
+$week_start = date('Y-m-d', strtotime('-' . ($day_of_week - 1) . ' days'));
+$month_start = date('Y-m-01');
+$quarter_month = (int)(floor((intval(date('n')) - 1) / 3) * 3 + 1);
+$quarter_start = date('Y-' . str_pad($quarter_month, 2, '0', STR_PAD_LEFT) . '-01');
+
+if ($from_date === $today && $to_date === $today) {
+    $active_chip = 'today';
+} elseif ($from_date === $yesterday && $to_date === $yesterday) {
+    $active_chip = 'yesterday';
+} elseif ($from_date === $week_start && $to_date === $today) {
+    $active_chip = 'week';
+} elseif ($from_date === $month_start && $to_date === $today) {
+    $active_chip = 'month';
+} elseif ($from_date === $quarter_start && $to_date === $today) {
+    $active_chip = 'quarter';
+}
+
 // ==================== LẤY DỮ LIỆU ====================
 try {
     // 1. Danh sách Khoa
@@ -81,63 +108,128 @@ try {
     $tong_bien_dong = $tong_nhap_vien + $tong_xuat_vien;
     $tang_rong = $tong_nhap_vien - $tong_xuat_vien;
 
-    // 3. Dữ liệu biểu đồ theo ngày
-    $chart_data = [];
-    $current = clone $from_dt;
-    $max_val = 0;
-
-    while ($current <= $to_dt) {
-        $date_str = $current->format('Y-m-d');
-
-        $sql_in_day = "SELECT COUNT(*) FROM tiep_nhan_noi_tru tn WHERE DATE(tn.NgayGioTiepNhan) = ?" . $khoa_where;
-        $stmt = $pdo->prepare($sql_in_day);
-        $stmt->execute([$date_str]);
-        $in_day = intval($stmt->fetchColumn());
-
-        $sql_out_day = "SELECT COUNT(*) FROM tiep_nhan_noi_tru tn WHERE tn.NgayRa IS NOT NULL AND DATE(tn.NgayRa) = ?" . $khoa_where;
-        $stmt = $pdo->prepare($sql_out_day);
-        $stmt->execute([$date_str]);
-        $out_day = intval($stmt->fetchColumn());
-
-        // Số bệnh nhân đang nội trú trong ngày (để tính công suất)
-        $sql_occ = "SELECT COUNT(*) FROM tiep_nhan_noi_tru tn 
-                    WHERE DATE(tn.NgayGioTiepNhan) <= ? 
-                    AND (tn.NgayRa IS NULL OR DATE(tn.NgayRa) >= ?)
-                    AND tn.TrangThai IN ('DANG_DIEU_TRI', 'DA_XUAT_VIEN')" . $khoa_where;
-        $stmt = $pdo->prepare($sql_occ);
-        $stmt->execute([$date_str, $date_str]);
-        $used_in_day = intval($stmt->fetchColumn());
-
-        // Tổng số giường
-        $sql_beds = "SELECT COUNT(*) FROM giuong g JOIN phong p ON g.MaPhong = p.MaPhong";
-        if ($filter_khoa > 0) $sql_beds .= " WHERE p.MaKhoa = " . intval($filter_khoa);
-        $stmt = $pdo->query($sql_beds);
-        $total_beds = intval($stmt->fetchColumn());
-
-        $occ = $total_beds > 0 ? round(($used_in_day / $total_beds) * 100) : 0;
-        if ($occ > 100) $occ = 100;
-
-        $max_val = max($max_val, $in_day, $out_day);
-
-        $chart_data[] = [
-            'date' => $date_str,
-            'display' => $current->format('d/m'),
-            'in' => $in_day,
-            'out' => $out_day,
-            'occupancy' => $occ,
-            'is_today' => $date_str === $today
-        ];
-
-        $current->modify('+1 day');
+    // 3. Dữ liệu biểu đồ (mặc định theo ngày; tự gom nhóm khi lọc khoảng dài)
+    $day_diff = intval($from_dt->diff($to_dt)->days) + 1;
+    $chart_mode = 'day';
+    if ($day_diff > 14 && $day_diff <= 90) {
+        $chart_mode = 'week';
+    } elseif ($day_diff > 90) {
+        $chart_mode = 'month';
     }
 
-    // Giới hạn 7 cột
-    if (count($chart_data) > 7) $chart_data = array_slice($chart_data, -7);
+    $chart_title_text = ($chart_mode === 'day')
+        ? 'Công suất sử dụng giường theo ngày'
+        : (($chart_mode === 'week')
+            ? 'Công suất sử dụng giường theo tuần (' . $from_dt->format('d/m/Y') . ' – ' . $to_dt->format('d/m/Y') . ')'
+            : 'Công suất sử dụng giường theo tháng (' . $from_dt->format('d/m/Y') . ' – ' . $to_dt->format('d/m/Y') . ')');
+
+    $sql_beds = "SELECT COUNT(*) FROM giuong g JOIN phong p ON g.MaPhong = p.MaPhong";
+    if ($filter_khoa > 0) $sql_beds .= " WHERE p.MaKhoa = " . intval($filter_khoa);
+    $stmt = $pdo->query($sql_beds);
+    $total_beds = intval($stmt->fetchColumn());
+
+    $buckets = [];
+    if ($chart_mode === 'day') {
+        $cur = clone $from_dt;
+        while ($cur <= $to_dt) {
+            $d_str = $cur->format('Y-m-d');
+            $buckets[] = [
+                'start' => $d_str,
+                'end' => $d_str,
+                'display' => $cur->format('d/m'),
+                'is_today' => ($d_str === $today)
+            ];
+            $cur->modify('+1 day');
+        }
+        if (count($buckets) > 14) {
+            $buckets = array_slice($buckets, -14);
+        }
+    } elseif ($chart_mode === 'week') {
+        $cur = clone $from_dt;
+        while ($cur <= $to_dt) {
+            $b_start = clone $cur;
+            $b_end = clone $cur;
+            $b_end->modify('+6 days');
+            if ($b_end > $to_dt) $b_end = clone $to_dt;
+            $buckets[] = [
+                'start' => $b_start->format('Y-m-d'),
+                'end' => $b_end->format('Y-m-d'),
+                'display' => $b_start->format('d/m') . '-' . $b_end->format('d/m'),
+                'is_today' => ($today >= $b_start->format('Y-m-d') && $today <= $b_end->format('Y-m-d'))
+            ];
+            $cur = clone $b_end;
+            $cur->modify('+1 day');
+        }
+        if (count($buckets) > 12) {
+            $buckets = array_slice($buckets, -12);
+        }
+    } else {
+        $cur = new DateTime($from_dt->format('Y-m-01'));
+        $end_month = new DateTime($to_dt->format('Y-m-01'));
+        while ($cur <= $end_month) {
+            $m_start = clone $cur;
+            if ($m_start < $from_dt) $m_start = clone $from_dt;
+            $m_end = new DateTime($cur->format('Y-m-t'));
+            if ($m_end > $to_dt) $m_end = clone $to_dt;
+            $buckets[] = [
+                'start' => $m_start->format('Y-m-d'),
+                'end' => $m_end->format('Y-m-d'),
+                'display' => 'T' . $cur->format('n/y'),
+                'is_today' => ($today >= $m_start->format('Y-m-d') && $today <= $m_end->format('Y-m-d'))
+            ];
+            $cur->modify('+1 month');
+        }
+        if (count($buckets) > 12) {
+            $buckets = array_slice($buckets, -12);
+        }
+    }
+
+    $chart_data = [];
+    $max_val = 0;
+
+    foreach ($buckets as $b) {
+        $b_start = $b['start'];
+        $b_end = $b['end'];
+
+        $sql_in_range = "SELECT COUNT(*) FROM tiep_nhan_noi_tru tn WHERE DATE(tn.NgayGioTiepNhan) BETWEEN ? AND ?" . $khoa_where;
+        $stmt = $pdo->prepare($sql_in_range);
+        $stmt->execute([$b_start, $b_end]);
+        $in_val = intval($stmt->fetchColumn());
+
+        $sql_out_range = "SELECT COUNT(*) FROM tiep_nhan_noi_tru tn WHERE tn.NgayRa IS NOT NULL AND DATE(tn.NgayRa) BETWEEN ? AND ?" . $khoa_where;
+        $stmt = $pdo->prepare($sql_out_range);
+        $stmt->execute([$b_start, $b_end]);
+        $out_val = intval($stmt->fetchColumn());
+
+        $sql_occ_range = "SELECT COUNT(*) FROM tiep_nhan_noi_tru tn 
+                          WHERE DATE(tn.NgayGioTiepNhan) <= ? 
+                          AND (tn.NgayRa IS NULL OR DATE(tn.NgayRa) >= ?)
+                          AND tn.TrangThai IN ('DANG_DIEU_TRI', 'DA_XUAT_VIEN')" . $khoa_where;
+        $stmt = $pdo->prepare($sql_occ_range);
+        $stmt->execute([$b_end, $b_start]);
+        $used_in_range = intval($stmt->fetchColumn());
+
+        $occ = $total_beds > 0 ? round(($used_in_range / $total_beds) * 100) : 0;
+        if ($occ > 100) $occ = 100;
+
+        $max_val = max($max_val, $in_val, $out_val);
+
+        $chart_data[] = [
+            'date' => $b_start,
+            'display' => $b['display'],
+            'in' => $in_val,
+            'out' => $out_val,
+            'occupancy' => $occ,
+            'is_today' => $b['is_today']
+        ];
+    }
 
     // Scale bar height (tối đa là 100%)
-    $scale_max = max($max_val, 10); // Tránh chia cho 0
+    $scale_max = max($max_val, 10);
 
-    // 4. Timeline sự kiện hôm nay
+    // 4. Timeline sự kiện theo khoảng ngày lọc
+    $khoa_tn_where = $filter_khoa > 0 ? " AND tn.MaKhoa = " . intval($filter_khoa) : "";
+
     $sql_timeline = "SELECT tn.MaTiepNhan, tn.NgayGioTiepNhan, tn.NgayRa, tn.ChanDoanSoBo, tn.BacSiTiepNhan,
                             bn.HoTen, bn.MaHoSo, bn.GioiTinh, bn.NgaySinh,
                             g.MaGiuong, p.TenPhong, k.TenKhoa,
@@ -146,22 +238,27 @@ try {
                      JOIN benh_nhan bn ON tn.MaBenhNhan = bn.MaBenhNhan
                      LEFT JOIN giuong g ON tn.BenhNhanDangNoiTru = g.MaGiuong
                      LEFT JOIN phong p ON g.MaPhong = p.MaPhong
-                     LEFT JOIN khoa k ON p.MaKhoa = k.MaKhoa
+                     LEFT JOIN khoa k ON COALESCE(p.MaKhoa, tn.MaKhoa) = k.MaKhoa
                      LEFT JOIN tai_khoan tk ON tn.BacSiTiepNhan = tk.HoTen
-                     WHERE (DATE(tn.NgayGioTiepNhan) = ? OR (tn.NgayRa IS NOT NULL AND DATE(tn.NgayRa) = ?))
+                     WHERE (
+                         DATE(tn.NgayGioTiepNhan) BETWEEN ? AND ?
+                         OR (tn.NgayRa IS NOT NULL AND DATE(tn.NgayRa) BETWEEN ? AND ?)
+                     )" . $khoa_tn_where . "
                      ORDER BY COALESCE(tn.NgayRa, tn.NgayGioTiepNhan) DESC
-                     LIMIT 20";
+                     LIMIT 50";
     $stmt = $pdo->prepare($sql_timeline);
-    $stmt->execute([$today, $today]);
+    $stmt->execute([$from_date, $to_date, $from_date, $to_date]);
     $ds_timeline_raw = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
-    // Chuyển thành mảng sự kiện (mỗi bản ghi có thể sinh 2 sự kiện: nhập và xuất)
     $timeline = [];
     foreach ($ds_timeline_raw as $r) {
-        if (date('Y-m-d', strtotime($r['NgayGioTiepNhan'])) === $today) {
+        $ngay_vao = date('Y-m-d', strtotime($r['NgayGioTiepNhan']));
+        if ($ngay_vao >= $from_date && $ngay_vao <= $to_date) {
             $timeline[] = [
                 'type' => 'in',
-                'time' => date('H:i', strtotime($r['NgayGioTiepNhan'])),
+                'time' => ($from_date === $to_date)
+                    ? date('H:i', strtotime($r['NgayGioTiepNhan']))
+                    : date('d/m H:i', strtotime($r['NgayGioTiepNhan'])),
                 'title' => 'Nhập viện — ' . $r['HoTen'],
                 'meta' => ($r['MaGiuong'] ? 'Giường ' . $r['MaGiuong'] . ' · ' : '') . ($r['TenKhoa'] ?: 'Chưa xác định') . ' · HS ' . $r['MaHoSo'],
                 'note' => 'Chẩn đoán: ' . ($r['ChanDoanSoBo'] ?: 'Chưa có'),
@@ -170,23 +267,33 @@ try {
                 'ts' => strtotime($r['NgayGioTiepNhan'])
             ];
         }
-        if (!empty($r['NgayRa']) && date('Y-m-d', strtotime($r['NgayRa'])) === $today) {
-            $timeline[] = [
-                'type' => 'out',
-                'time' => date('H:i', strtotime($r['NgayRa'])),
-                'title' => 'Xuất viện — ' . $r['HoTen'],
-                'meta' => ($r['MaGiuong'] ? 'Giường ' . $r['MaGiuong'] . ' · ' : '') . ($r['TenKhoa'] ?: 'Chưa xác định') . ' · HS ' . $r['MaHoSo'],
-                'note' => 'Đã hoàn tất điều trị',
-                'user' => $r['BacSiTiepNhan'] ?: 'Hệ thống',
-                'user_role' => $r['VaiTroNguoiThucHien'] ?: 'Bác sĩ',
-                'ts' => strtotime($r['NgayRa'])
-            ];
+        if (!empty($r['NgayRa'])) {
+            $ngay_ra = date('Y-m-d', strtotime($r['NgayRa']));
+            if ($ngay_ra >= $from_date && $ngay_ra <= $to_date) {
+                $timeline[] = [
+                    'type' => 'out',
+                    'time' => ($from_date === $to_date)
+                        ? date('H:i', strtotime($r['NgayRa']))
+                        : date('d/m H:i', strtotime($r['NgayRa'])),
+                    'title' => 'Xuất viện — ' . $r['HoTen'],
+                    'meta' => ($r['MaGiuong'] ? 'Giường ' . $r['MaGiuong'] . ' · ' : '') . ($r['TenKhoa'] ?: 'Chưa xác định') . ' · HS ' . $r['MaHoSo'],
+                    'note' => 'Đã hoàn tất điều trị',
+                    'user' => $r['BacSiTiepNhan'] ?: 'Hệ thống',
+                    'user_role' => $r['VaiTroNguoiThucHien'] ?: 'Bác sĩ',
+                    'ts' => strtotime($r['NgayRa'])
+                ];
+            }
         }
     }
 
-    // Sắp xếp timeline theo thời gian giảm dần
+    if ($filter_type === 'in' || $filter_type === 'out') {
+        $timeline = array_values(array_filter($timeline, function($ev) use ($filter_type) {
+            return $ev['type'] === $filter_type;
+        }));
+    }
+
     usort($timeline, function($a, $b) { return $b['ts'] - $a['ts']; });
-    $timeline = array_slice($timeline, 0, 12);
+    $timeline = array_slice($timeline, 0, 20);
     $timeline_count = count($timeline);
 
     // 5. Cảnh báo quá tải
@@ -219,7 +326,6 @@ try {
         }
     }
 
-    // Sắp xếp theo công suất giảm dần, lấy top 4
     usort($overload_data, function($a, $b) { return $b['occ'] - $a['occ']; });
 
 } catch (PDOException $e) {
@@ -253,12 +359,11 @@ if (isset($_GET['export']) && $_GET['export'] === 'excel') {
     header('Content-Disposition: attachment; filename="' . $filename . '"');
     header('Cache-Control: max-age=0');
 
-    echo "\xEF\xBB\xBF"; // BOM UTF-8
+    echo "\xEF\xBB\xBF";
 
     echo '<html xmlns:x="urn:schemas-microsoft-com:office:excel"><head>';
     echo '<meta charset="UTF-8">';
     echo '<style>
-        /* 🔧 SỬ DỤNG FONT TIMES NEW ROMAN CHO EXCEL */
         table { border-collapse: collapse; font-family: "Times New Roman", Times, serif; }
         td, th { border: 1px solid #666; padding: 6px 8px; font-family: "Times New Roman", Times, serif; font-size: 12pt; vertical-align: middle; }
         th { background: #0078d4; color: #fff; font-weight: bold; text-align: center; }
@@ -273,7 +378,6 @@ if (isset($_GET['export']) && $_GET['export'] === 'excel') {
     </style></head><body>';
 
     echo '<table>';
-    // 🔧 HEADER ĐỘNG: tên + địa chỉ bệnh viện từ CAU_HINH
     echo '<tr><td colspan="5" class="hospital">' . htmlspecialchars($ten_benh_vien) . '</td></tr>';
     if ($dia_chi_bv !== '') {
         echo '<tr><td colspan="5" class="hospital-sub">' . htmlspecialchars($dia_chi_bv) . '</td></tr>';
@@ -283,7 +387,6 @@ if (isset($_GET['export']) && $_GET['export'] === 'excel') {
         . ' — Từ ' . $from_dt->format('d/m/Y') . ' đến ' . $to_dt->format('d/m/Y') . '</td></tr>';
     echo '<tr><td colspan="5"></td></tr>';
 
-    // === PHẦN 1: THỐNG KÊ TỔNG QUAN ===
     echo '<tr><td colspan="5" class="section">I. THỐNG KÊ TỔNG QUAN</td></tr>';
     echo '<tr><td class="stat-label">Chỉ số</td><td colspan="4" class="stat-label">Giá trị</td></tr>';
     echo '<tr><td class="stat-label">Tổng biến động</td><td colspan="4" class="num">' . $tong_bien_dong . '</td></tr>';
@@ -292,11 +395,10 @@ if (isset($_GET['export']) && $_GET['export'] === 'excel') {
     echo '<tr><td class="stat-label">Tăng ròng</td><td colspan="4" class="num">' . ($tang_rong >= 0 ? '+' : '') . $tang_rong . '</td></tr>';
     echo '<tr><td colspan="5"></td></tr>';
 
-    // === PHẦN 2: CHI TIẾT THEO NGÀY ===
-    echo '<tr><td colspan="5" class="section">II. CHI TIẾT BIẾN ĐỘNG THEO NGÀY</td></tr>';
+    echo '<tr><td colspan="5" class="section">II. CHI TIẾT BIẾN ĐỘNG THEO KỲ LỌC</td></tr>';
     echo '<tr>
         <th style="width:50px;">STT</th>
-        <th style="width:120px;">Ngày</th>
+        <th style="width:120px;">Thời gian</th>
         <th style="width:120px;">Nhập viện</th>
         <th style="width:120px;">Xuất viện</th>
         <th style="width:120px;">Công suất (%)</th>
@@ -320,14 +422,13 @@ if (isset($_GET['export']) && $_GET['export'] === 'excel') {
     echo '</tr>';
     echo '<tr><td colspan="5"></td></tr>';
 
-    // === PHẦN 3: DÒNG BIẾN ĐỘNG HÔM NAY ===
-    echo '<tr><td colspan="5" class="section">III. DÒNG BIẾN ĐỘNG TRONG NGÀY — ' . date('d/m/Y') . '</td></tr>';
+    echo '<tr><td colspan="5" class="section">III. DÒNG BIẾN ĐỘNG — ' . $timeline_range_label . '</td></tr>';
     if (empty($timeline)) {
-        echo '<tr><td colspan="5" class="num" style="font-style:italic;">Không có biến động nào trong ngày hôm nay.</td></tr>';
+        echo '<tr><td colspan="5" class="num" style="font-style:italic;">Không có biến động nào trong khoảng thời gian đã chọn.</td></tr>';
     } else {
         echo '<tr>
             <th style="width:50px;">STT</th>
-            <th style="width:80px;">Giờ</th>
+            <th style="width:110px;">Thời gian</th>
             <th style="width:100px;">Loại</th>
             <th>Chi tiết</th>
             <th style="width:180px;">Người thực hiện</th>
@@ -346,7 +447,6 @@ if (isset($_GET['export']) && $_GET['export'] === 'excel') {
     }
     echo '<tr><td colspan="5"></td></tr>';
 
-    // === PHẦN 4: CẢNH BÁO QUÁ TẢI ===
     echo '<tr><td colspan="5" class="section">IV. CẢNH BÁO QUÁ TẢI</td></tr>';
     if (empty($overload_data)) {
         echo '<tr><td colspan="5" class="num" style="font-style:italic;">Không có khoa nào quá tải.</td></tr>';
@@ -392,7 +492,6 @@ if (isset($_GET['export']) && $_GET['export'] === 'pdf') {
         <style>
             @page { size: A4 portrait; margin: 12mm 12mm; }
             * { box-sizing: border-box; }
-            /* 🔧 SỬ DỤNG FONT TIMES NEW ROMAN TOÀN TRANG */
             body {
                 font-family: 'Times New Roman', Times, serif;
                 font-size: 13px;
@@ -425,7 +524,6 @@ if (isset($_GET['export']) && $_GET['export'] === 'pdf') {
             tr.total-row td { background: #f0f0f0; font-weight: bold; }
             small { font-size: 11.5px; color: #555; }
 
-            /* Bảng thống kê tổng quan */
             .summary-cards {
                 display: grid; grid-template-columns: repeat(4, 1fr);
                 gap: 8px; margin-bottom: 12px;
@@ -481,7 +579,6 @@ if (isset($_GET['export']) && $_GET['export'] === 'pdf') {
     </div>
 
     <div class="header">
-        <!-- 🔧 ĐỌC TỪ CAU_HINH -->
         <div class="hospital"><?php echo htmlspecialchars($ten_benh_vien); ?></div>
         <?php if ($dia_chi_bv !== ''): ?>
             <div class="hospital-sub"><?php echo htmlspecialchars($dia_chi_bv); ?></div>
@@ -496,7 +593,6 @@ if (isset($_GET['export']) && $_GET['export'] === 'pdf') {
         — Ngày lập: <?php echo date('d/m/Y H:i'); ?>
     </div>
 
-    <!-- I. THỐNG KÊ TỔNG QUAN -->
     <div class="section-title">I. Thống kê tổng quan</div>
     <div class="summary-cards">
         <div class="summary-card">
@@ -519,13 +615,12 @@ if (isset($_GET['export']) && $_GET['export'] === 'pdf') {
         </div>
     </div>
 
-    <!-- II. CHI TIẾT THEO NGÀY -->
-    <div class="section-title">II. Chi tiết biến động theo ngày</div>
+    <div class="section-title">II. Chi tiết biến động theo kỳ lọc</div>
     <table>
         <thead>
             <tr>
                 <th style="width:50px;">STT</th>
-                <th style="width:120px;">Ngày</th>
+                <th style="width:120px;">Thời gian</th>
                 <th style="width:120px;">Nhập viện</th>
                 <th style="width:120px;">Xuất viện</th>
                 <th style="width:120px;">Công suất (%)</th>
@@ -553,13 +648,12 @@ if (isset($_GET['export']) && $_GET['export'] === 'pdf') {
         </tbody>
     </table>
 
-    <!-- III. DÒNG BIẾN ĐỘNG HÔM NAY -->
-    <div class="section-title">III. Dòng biến động trong ngày — <?php echo date('d/m/Y'); ?></div>
+    <div class="section-title">III. Dòng biến động — <?php echo $timeline_range_label; ?></div>
     <table>
         <thead>
             <tr>
                 <th style="width:50px;">STT</th>
-                <th style="width:70px;">Giờ</th>
+                <th style="width:100px;">Thời gian</th>
                 <th style="width:100px;">Loại</th>
                 <th>Chi tiết</th>
                 <th style="width:180px;">Người thực hiện</th>
@@ -567,7 +661,7 @@ if (isset($_GET['export']) && $_GET['export'] === 'pdf') {
         </thead>
         <tbody>
             <?php if (empty($timeline)): ?>
-                <tr><td colspan="5" class="center" style="font-style:italic;">Không có biến động nào trong ngày hôm nay.</td></tr>
+                <tr><td colspan="5" class="center" style="font-style:italic;">Không có biến động nào trong khoảng thời gian đã chọn.</td></tr>
             <?php else: $stt = 1; foreach ($timeline as $ev):
                 $loai = ($ev['type'] === 'in') ? 'Nhập viện' : 'Xuất viện';
             ?>
@@ -586,7 +680,6 @@ if (isset($_GET['export']) && $_GET['export'] === 'pdf') {
         </tbody>
     </table>
 
-    <!-- IV. CẢNH BÁO QUÁ TẢI -->
     <div class="section-title">IV. Cảnh báo quá tải</div>
     <table>
         <thead>
@@ -699,7 +792,6 @@ if (isset($_GET['export']) && $_GET['export'] === 'pdf') {
           </li>
           <?php foreach ($ds_khoa as $k): 
               $count_k = 0;
-              // Đếm nhanh số biến động của khoa
               $sql_cnt = "SELECT (SELECT COUNT(*) FROM tiep_nhan_noi_tru WHERE MaKhoa = ? AND DATE(NgayGioTiepNhan) BETWEEN ? AND ?) + 
                                   (SELECT COUNT(*) FROM tiep_nhan_noi_tru WHERE MaKhoa = ? AND NgayRa IS NOT NULL AND DATE(NgayRa) BETWEEN ? AND ?)";
               $stmt = $pdo->prepare($sql_cnt);
@@ -807,12 +899,12 @@ if (isset($_GET['export']) && $_GET['export'] === 'pdf') {
 
       <div class="quick-filters">
         <span class="quick-label">Lọc nhanh:</span>
-        <button class="quick-chip">Hôm nay</button>
-        <button class="quick-chip">Hôm qua</button>
-        <button class="quick-chip active">Tuần này</button>
-        <button class="quick-chip">Tháng này</button>
-        <button class="quick-chip">Quý này</button>
-        <button class="quick-chip">Tùy chọn</button>
+        <button type="button" class="quick-chip <?php echo $active_chip === 'today' ? 'active' : ''; ?>">Hôm nay</button>
+        <button type="button" class="quick-chip <?php echo $active_chip === 'yesterday' ? 'active' : ''; ?>">Hôm qua</button>
+        <button type="button" class="quick-chip <?php echo $active_chip === 'week' ? 'active' : ''; ?>">Tuần này</button>
+        <button type="button" class="quick-chip <?php echo $active_chip === 'month' ? 'active' : ''; ?>">Tháng này</button>
+        <button type="button" class="quick-chip <?php echo $active_chip === 'quarter' ? 'active' : ''; ?>">Quý này</button>
+        <button type="button" class="quick-chip <?php echo $active_chip === 'custom' ? 'active' : ''; ?>">Tùy chọn</button>
       </div>
 
       <div class="stats">
@@ -862,7 +954,7 @@ if (isset($_GET['export']) && $_GET['export'] === 'pdf') {
         <div class="chart-head">
           <h3>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
-            Công suất sử dụng giường theo ngày
+            <?php echo htmlspecialchars($chart_title_text); ?>
           </h3>
           <div class="chart-legend">
             <span class="legend-chip"><span class="legend-dot dot-in"></span>Nhập viện</span>
@@ -902,14 +994,14 @@ if (isset($_GET['export']) && $_GET['export'] === 'pdf') {
         <div class="timeline-head">
           <h3>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-            Dòng biến động trong ngày — <?php echo date('d/m/Y'); ?>
+            Dòng biến động — <?php echo $timeline_range_label; ?>
           </h3>
           <span class="timeline-count"><?php echo $timeline_count; ?> biến động</span>
         </div>
 
         <div class="timeline-body">
           <?php if (empty($timeline)): ?>
-              <p style="padding: 20px; text-align: center; color: #666;">Không có biến động nào trong ngày hôm nay.</p>
+              <p style="padding: 20px; text-align: center; color: #666;">Không có biến động nào trong khoảng thời gian đã chọn.</p>
           <?php else: ?>
               <?php foreach ($timeline as $ev): 
                   $avatar_class = getAvatarClass($ev['user_role']);
@@ -947,7 +1039,7 @@ if (isset($_GET['export']) && $_GET['export'] === 'pdf') {
               <?php endforeach; ?>
           <?php endif; ?>
 
-          <?php if ($timeline_count >= 12): ?>
+          <?php if ($timeline_count >= 20): ?>
           <div class="timeline-more">
             <button class="btn-more">Xem thêm biến động khác</button>
           </div>
@@ -1035,13 +1127,12 @@ if (isset($_GET['export']) && $_GET['export'] === 'pdf') {
     <div class="sb-item">Tổng biến động: <strong><?php echo $tong_bien_dong; ?></strong> · Nhập: <strong><?php echo $tong_nhap_vien; ?></strong> · Xuất: <strong><?php echo $tong_xuat_vien; ?></strong></div>
     <div class="spacer"></div>
     <div class="sb-item">NV: <?php echo htmlspecialchars($ho_ten_nv); ?> — <?php echo htmlspecialchars($vai_tro_nv); ?></div>
-    <div class="sb-item"><?php echo date('d/m/Y H:i'); ?></div>
+    <div class="sb-item" id="realtime-clock"><?php echo date('d/m/Y H:i:s'); ?></div>
   </footer>
 
 </div>
 
 <script>
-// Click sidebar khoa
 document.querySelectorAll('.tree:not(.type-tree) li').forEach(function (item) {
   item.addEventListener('click', function () {
     var parent = this.closest('.tree');
@@ -1050,13 +1141,11 @@ document.querySelectorAll('.tree:not(.type-tree) li').forEach(function (item) {
   });
 });
 
-// Click sidebar loại biến động
 document.querySelectorAll('.type-tree li').forEach(function (item) {
   item.addEventListener('click', function () {
     document.querySelectorAll('.type-tree li').forEach(function (i) { i.classList.remove('active'); });
     this.classList.add('active');
     var type = this.dataset.type;
-    // Lọc timeline theo type
     document.querySelectorAll('.timeline-item').forEach(function (tl) {
       if (type === 'all' || tl.classList.contains(type)) {
         tl.style.display = '';
@@ -1067,15 +1156,49 @@ document.querySelectorAll('.type-tree li').forEach(function (item) {
   });
 });
 
-// Click quick chip
+function formatYMD(dateObj) {
+  var y = dateObj.getFullYear();
+  var m = String(dateObj.getMonth() + 1).padStart(2, '0');
+  var d = String(dateObj.getDate()).padStart(2, '0');
+  return y + '-' + m + '-' + d;
+}
+
 document.querySelectorAll('.quick-chip').forEach(function (chip) {
   chip.addEventListener('click', function () {
-    document.querySelectorAll('.quick-chip').forEach(function (c) { c.classList.remove('active'); });
-    this.classList.add('active');
+    var form = document.querySelector('form.filter-bar');
+    var fromInput = form ? form.querySelector('input[name="from"]') : null;
+    var toInput = form ? form.querySelector('input[name="to"]') : null;
+    if (!form || !fromInput || !toInput) return;
+
+    var label = this.textContent.trim();
+    var now = new Date();
+    var start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    var end = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+
+    if (label === 'Hôm nay') {
+    } else if (label === 'Hôm qua') {
+      start.setDate(start.getDate() - 1);
+      end.setDate(end.getDate() - 1);
+    } else if (label === 'Tuần này') {
+      var day = start.getDay();
+      var diffToMonday = (day === 0) ? 6 : day - 1;
+      start.setDate(start.getDate() - diffToMonday);
+    } else if (label === 'Tháng này') {
+      start = new Date(now.getFullYear(), now.getMonth(), 1);
+    } else if (label === 'Quý này') {
+      var quarterStartMonth = Math.floor(now.getMonth() / 3) * 3;
+      start = new Date(now.getFullYear(), quarterStartMonth, 1);
+    } else if (label === 'Tùy chọn') {
+      fromInput.focus();
+      return;
+    }
+
+    fromInput.value = formatYMD(start);
+    toInput.value = formatYMD(end);
+    form.submit();
   });
 });
 
-// Click timeline item
 document.querySelectorAll('.timeline-item').forEach(function (item) {
   item.addEventListener('click', function () {
     document.querySelectorAll('.timeline-item').forEach(function (i) { i.classList.remove('selected'); });
@@ -1083,12 +1206,28 @@ document.querySelectorAll('.timeline-item').forEach(function (item) {
   });
 });
 
-// Nút xem thêm
 var btnMore = document.querySelector('.btn-more');
 if (btnMore) {
   btnMore.addEventListener('click', function () {
     alert('Tải thêm biến động...');
   });
+}
+
+var clockEl = document.getElementById('realtime-clock');
+if (clockEl) {
+  function pad2(n) { return String(n).padStart(2, '0'); }
+  function updateClock() {
+    var now = new Date();
+    clockEl.textContent =
+      pad2(now.getDate()) + '/' +
+      pad2(now.getMonth() + 1) + '/' +
+      now.getFullYear() + ' ' +
+      pad2(now.getHours()) + ':' +
+      pad2(now.getMinutes()) + ':' +
+      pad2(now.getSeconds());
+  }
+  updateClock();
+  setInterval(updateClock, 1000);
 }
 </script>
 

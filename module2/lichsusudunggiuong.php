@@ -5,6 +5,8 @@
  *        (đồng bộ với trang Cấu hình hệ thống)
  * 🔧 SỬA LẦN 2: Thêm chức năng tính toán ngày cho các nút "Lọc nhanh"
  * 🔧 SỬA LẦN 3: Đổi font chữ xuất Excel và In/PDF thành Times New Roman
+ * 🔧 SỬA LẦN 4: Thêm tính năng lọc động Buồng theo Khoa (Cascading Dropdown)
+ * 🔧 SỬA LẦN 5: Cho phép GIAM_DOC / vai trò toàn khoa xem đầy đủ tất cả khoa & buồng
  */
 session_start();
 
@@ -36,28 +38,52 @@ try {
 
 // ==================== XÁC ĐỊNH KHOA CỦA USER ĐANG ĐĂNG NHẬP ====================
 $vai_tro_lower = mb_strtolower($vai_tro_nv, 'UTF-8');
+$vai_tro_upper = mb_strtoupper(trim((string)$vai_tro_nv), 'UTF-8');
 $is_admin = (strpos($vai_tro_lower, 'admin') !== false || strpos($vai_tro_lower, 'quản trị') !== false);
+$is_all_khoa_role = $is_admin || in_array($vai_tro_upper, ['GIAM_DOC', 'GIÁM ĐỐC', 'QUAN_TRI', 'QUẢN TRỊ'], true);
 
 $user_ma_khoa = null;
 $user_ten_khoa = '';
+$allowed_khoa = [];
 
-if (!$is_admin) {
-    // 1. Ưu tiên session
-    $user_ma_khoa = isset($_SESSION['ma_khoa']) ? (int)$_SESSION['ma_khoa'] : null;
-
-    // 2. Truy vấn từ bảng tai_khoan
-    if (empty($user_ma_khoa) && !empty($_SESSION['user_id'])) {
+if (!$is_all_khoa_role) {
+    // 1. Lấy danh sách khoa được phân quyền từ phan_quyen_khoa (nếu có)
+    if (!empty($_SESSION['user_id'])) {
         try {
-            $st = $pdo->prepare("SELECT MaKhoa FROM tai_khoan WHERE MaTaiKhoan = ?");
-            $st->execute([$_SESSION['user_id']]);
-            $kq = $st->fetchColumn();
-            if ($kq !== false && $kq !== null && $kq !== '') {
-                $user_ma_khoa = (int)$kq;
-                $_SESSION['ma_khoa'] = $user_ma_khoa;
-            }
+            $st_pk = $pdo->prepare("
+                SELECT pk.MaKhoa
+                FROM phan_quyen_khoa pk
+                JOIN khoa k ON pk.MaKhoa = k.MaKhoa
+                WHERE pk.MaTaiKhoan = ? AND k.TrangThai = 'HOAT_DONG'
+            ");
+            $st_pk->execute([$_SESSION['user_id']]);
+            $allowed_khoa = array_map('intval', $st_pk->fetchAll(PDO::FETCH_COLUMN));
         } catch (PDOException $e) {
-            error_log('[lichsu] Không lấy được MaKhoa của user: ' . $e->getMessage());
+            error_log('[lichsu] Lỗi đọc phan_quyen_khoa: ' . $e->getMessage());
         }
+    }
+
+    // 2. Fallback từ session hoặc bảng tai_khoan
+    if (empty($allowed_khoa)) {
+        $user_ma_khoa = isset($_SESSION['ma_khoa']) ? (int)$_SESSION['ma_khoa'] : null;
+        if (empty($user_ma_khoa) && !empty($_SESSION['user_id'])) {
+            try {
+                $st = $pdo->prepare("SELECT MaKhoa FROM tai_khoan WHERE MaTaiKhoan = ?");
+                $st->execute([$_SESSION['user_id']]);
+                $kq = $st->fetchColumn();
+                if ($kq !== false && $kq !== null && $kq !== '' && (int)$kq > 0) {
+                    $user_ma_khoa = (int)$kq;
+                    $_SESSION['ma_khoa'] = $user_ma_khoa;
+                }
+            } catch (PDOException $e) {
+                error_log('[lichsu] Không lấy được MaKhoa của user: ' . $e->getMessage());
+            }
+        }
+        if ($user_ma_khoa) {
+            $allowed_khoa = [$user_ma_khoa];
+        }
+    } elseif (count($allowed_khoa) === 1) {
+        $user_ma_khoa = $allowed_khoa[0];
     }
 
     // 3. Lấy tên khoa
@@ -82,20 +108,28 @@ $filter_status = $_GET['status'] ?? '';
 $filter_tu_ngay = $_GET['tu_ngay'] ?? '2026-09-01';
 $filter_den_ngay = $_GET['den_ngay'] ?? date('Y-m-d');
 
-// 🔧 Nếu là user thường (không phải admin): ép filter_khoa = khoa của user
-if (!$is_admin && $user_ma_khoa) {
-    $filter_khoa = $user_ma_khoa;
+// 🔧 Nếu không phải vai trò toàn khoa: ép filter_khoa theo khoa được phép
+if (!$is_all_khoa_role && !empty($allowed_khoa)) {
+    if (empty($filter_khoa) || !in_array((int)$filter_khoa, $allowed_khoa, true)) {
+        $filter_khoa = $user_ma_khoa ?: $allowed_khoa[0];
+    }
 }
 
 $where_clauses = ["1=1"];
 $params = [];
 
-// 🔧 BẢO MẬT: User thường chỉ được xem dữ liệu thuộc khoa của mình
-if (!$is_admin && $user_ma_khoa) {
-    $where_clauses[] = "k.MaKhoa = ?";
-    $params[] = $user_ma_khoa;
-} elseif ($is_admin && !empty($filter_khoa)) {
-    // Admin có thể lọc theo khoa bất kỳ
+// 🔧 BẢO MẬT: User thường chỉ được xem dữ liệu thuộc khoa được phép
+if (!$is_all_khoa_role) {
+    if (!empty($allowed_khoa)) {
+        $placeholders = implode(',', array_fill(0, count($allowed_khoa), '?'));
+        $where_clauses[] = "k.MaKhoa IN ($placeholders)";
+        foreach ($allowed_khoa as $ak) {
+            $params[] = (int)$ak;
+        }
+    } else {
+        $where_clauses[] = "1=0";
+    }
+} elseif (!empty($filter_khoa)) {
     $where_clauses[] = "k.MaKhoa = ?";
     $params[] = $filter_khoa;
 }
@@ -121,49 +155,68 @@ $where_sql = implode(" AND ", $where_clauses);
 
 // ==================== LẤY DỮ LIỆU TỪ DATABASE ====================
 try {
-    // 1. Sidebar - Khoa (Admin: tất cả; User: chỉ khoa của mình)
-    if ($is_admin) {
+    // 1. Sidebar - Khoa (Vai trò toàn khoa: tất cả; User thường: chỉ khoa được phép)
+    if ($is_all_khoa_role) {
         $stmt = $pdo->query("SELECT MaKhoa, TenKhoa FROM khoa WHERE TrangThai = 'HOAT_DONG'");
         $ds_khoa = $stmt->fetchAll(PDO::FETCH_ASSOC);
-    } else {
-        $stmt = $pdo->prepare("SELECT MaKhoa, TenKhoa FROM khoa WHERE TrangThai = 'HOAT_DONG' AND MaKhoa = ?");
-        $stmt->execute([$user_ma_khoa ?: 0]);
+    } elseif (!empty($allowed_khoa)) {
+        $placeholders = implode(',', array_fill(0, count($allowed_khoa), '?'));
+        $stmt = $pdo->prepare("SELECT MaKhoa, TenKhoa FROM khoa WHERE TrangThai = 'HOAT_DONG' AND MaKhoa IN ($placeholders)");
+        $stmt->execute(array_map('intval', $allowed_khoa));
         $ds_khoa = $stmt->fetchAll(PDO::FETCH_ASSOC);
+    } else {
+        $ds_khoa = [];
     }
 
     // 2. Sidebar - Buồng (chỉ buồng thuộc khoa được phép)
-    if ($is_admin) {
+    if ($is_all_khoa_role) {
         $stmt = $pdo->query("SELECT MaPhong, TenPhong FROM phong WHERE TrangThai = 'HOAT_DONG'");
         $ds_phong = $stmt->fetchAll(PDO::FETCH_ASSOC);
-    } elseif ($user_ma_khoa) {
-        $stmt = $pdo->prepare("SELECT MaPhong, TenPhong FROM phong WHERE TrangThai = 'HOAT_DONG' AND MaKhoa = ?");
-        $stmt->execute([$user_ma_khoa]);
+    } elseif (!empty($allowed_khoa)) {
+        $placeholders = implode(',', array_fill(0, count($allowed_khoa), '?'));
+        $stmt = $pdo->prepare("SELECT MaPhong, TenPhong FROM phong WHERE TrangThai = 'HOAT_DONG' AND MaKhoa IN ($placeholders)");
+        $stmt->execute(array_map('intval', $allowed_khoa));
         $ds_phong = $stmt->fetchAll(PDO::FETCH_ASSOC);
     } else {
         $ds_phong = [];
     }
 
-    // 3. Thống kê tổng quan (đã lọc theo khoa)
-    if (!$is_admin && $user_ma_khoa) {
-        // Tổng lượt sử dụng của khoa user
-        $stmt = $pdo->prepare("
-            SELECT COUNT(*) 
-            FROM tiep_nhan_noi_tru tn
-            JOIN khoa k ON tn.MaKhoa = k.MaKhoa
-            WHERE k.MaKhoa = ?
-        ");
-        $stmt->execute([$user_ma_khoa]);
-        $tong_luot_su_dung = (int)$stmt->fetchColumn();
+    // 🔧 LẤY DỮ LIỆU MAP PHÒNG THEO KHOA CHO JS (Cho vai trò toàn khoa)
+    $js_phong_map = [];
+    if ($is_all_khoa_role) {
+        $stmt_map = $pdo->query("SELECT MaPhong, TenPhong, MaKhoa FROM phong WHERE TrangThai = 'HOAT_DONG' ORDER BY TenPhong");
+        while ($row = $stmt_map->fetch(PDO::FETCH_ASSOC)) {
+            $js_phong_map[$row['MaKhoa']][] = $row;
+        }
+    }
 
-        // Đang sử dụng của khoa user
-        $stmt = $pdo->prepare("
-            SELECT COUNT(*) 
-            FROM giuong g
-            JOIN phong p ON g.MaPhong = p.MaPhong
-            WHERE g.TrangThai = 'DANG_DIEU_TRI' AND p.MaKhoa = ?
-        ");
-        $stmt->execute([$user_ma_khoa]);
-        $dang_su_dung = (int)$stmt->fetchColumn();
+    // 3. Thống kê tổng quan
+    if (!$is_all_khoa_role) {
+        if (!empty($allowed_khoa)) {
+            $placeholders = implode(',', array_fill(0, count($allowed_khoa), '?'));
+            $khoa_vals = array_map('intval', $allowed_khoa);
+
+            $stmt = $pdo->prepare("
+                SELECT COUNT(*)
+                FROM tiep_nhan_noi_tru tn
+                JOIN khoa k ON tn.MaKhoa = k.MaKhoa
+                WHERE k.MaKhoa IN ($placeholders)
+            ");
+            $stmt->execute($khoa_vals);
+            $tong_luot_su_dung = (int)$stmt->fetchColumn();
+
+            $stmt = $pdo->prepare("
+                SELECT COUNT(*)
+                FROM giuong g
+                JOIN phong p ON g.MaPhong = p.MaPhong
+                WHERE g.TrangThai = 'DANG_DIEU_TRI' AND p.MaKhoa IN ($placeholders)
+            ");
+            $stmt->execute($khoa_vals);
+            $dang_su_dung = (int)$stmt->fetchColumn();
+        } else {
+            $tong_luot_su_dung = 0;
+            $dang_su_dung = 0;
+        }
     } else {
         $tong_luot_su_dung = (int)$pdo->query("SELECT COUNT(*) FROM tiep_nhan_noi_tru")->fetchColumn();
         $dang_su_dung = (int)$pdo->query("SELECT COUNT(*) FROM giuong WHERE TrangThai = 'DANG_DIEU_TRI'")->fetchColumn();
@@ -174,7 +227,7 @@ try {
     $tan_suat_luan_chuyen = 6.8;
 
     // 4. Đếm tổng records
-    $sql_count = "SELECT COUNT(*) 
+    $sql_count = "SELECT COUNT(*)
                   FROM tiep_nhan_noi_tru tn
                   JOIN benh_nhan bn ON tn.MaBenhNhan = bn.MaBenhNhan
                   LEFT JOIN giuong g ON tn.BenhNhanDangNoiTru = g.MaGiuong
@@ -238,7 +291,6 @@ function getStatusInfo($status) {
 // ==================== XỬ LÝ XUẤT EXCEL / IN ====================
 if (isset($_GET['export']) && in_array($_GET['export'], ['excel', 'pdf'], true)) {
 
-    // Lấy TOÀN BỘ dữ liệu theo bộ lọc hiện tại (không phân trang)
     try {
         $sql_all = "SELECT tn.MaTiepNhan, tn.NgayGioTiepNhan, tn.TrangThai, tn.NgayRa,
                            bn.HoTen, bn.GioiTinh, bn.NgaySinh, bn.MaHoSo,
@@ -257,7 +309,7 @@ if (isset($_GET['export']) && in_array($_GET['export'], ['excel', 'pdf'], true))
         die('Lỗi xuất dữ liệu: ' . $e->getMessage());
     }
 
-    $ten_khoa_xuat = $is_admin ? 'Tất cả khoa' : ($user_ten_khoa ?: 'Khoa');
+    $ten_khoa_xuat = $is_all_khoa_role ? 'Tất cả khoa' : ($user_ten_khoa ?: 'Khoa');
     $khoang_thoi_gian = date('d/m/Y', strtotime($filter_tu_ngay)) . ' – ' . date('d/m/Y', strtotime($filter_den_ngay));
     $status_map = [
         'DANG_DIEU_TRI' => 'Đang sử dụng',
@@ -266,7 +318,6 @@ if (isset($_GET['export']) && in_array($_GET['export'], ['excel', 'pdf'], true))
         'CHUYEN_GIUONG' => 'Chuyển giường',
     ];
 
-    // ---------- XUẤT EXCEL ----------
     if ($_GET['export'] === 'excel') {
         $filename = 'LichSuSuDungGiuong_' . date('Ymd_His') . '.xls';
 
@@ -275,7 +326,6 @@ if (isset($_GET['export']) && in_array($_GET['export'], ['excel', 'pdf'], true))
         header('Cache-Control: max-age=0');
         header('Pragma: public');
 
-        // BOM UTF-8 để Excel đọc đúng tiếng Việt
         echo "\xEF\xBB\xBF";
         ?>
 <html xmlns:o="urn:schemas-microsoft-com:office:office"
@@ -283,7 +333,6 @@ if (isset($_GET['export']) && in_array($_GET['export'], ['excel', 'pdf'], true))
 <head>
 <meta charset="UTF-8">
 <style>
-  /* 🔧 ĐỔI FONT CHỮ THÀNH TIMES NEW ROMAN */
   table { border-collapse: collapse; font-family: 'Times New Roman', Times, serif; font-size: 12pt; }
   th, td { border: 1px solid #999; padding: 6px 10px; vertical-align: middle; }
   th { background: #0078d4; color: #ffffff; font-weight: bold; text-align: center; }
@@ -297,7 +346,6 @@ if (isset($_GET['export']) && in_array($_GET['export'], ['excel', 'pdf'], true))
 </head>
 <body>
   <table>
-    <!-- 🔧 HEADER ĐỘNG: TÊN + ĐỊA CHỈ BỆNH VIỆN TỪ CAU_HINH -->
     <tr><td colspan="11" class="hospital"><?php echo htmlspecialchars($ten_benh_vien); ?></td></tr>
     <?php if ($dia_chi_bv !== ''): ?>
     <tr><td colspan="11" class="hospital-sub"><?php echo htmlspecialchars($dia_chi_bv); ?></td></tr>
@@ -346,8 +394,6 @@ if (isset($_GET['export']) && in_array($_GET['export'], ['excel', 'pdf'], true))
         <?php
         exit;
     }
-
-    // ---------- IN / LƯU PDF (trang in tối ưu) ----------
     ?>
 <!DOCTYPE html>
 <html lang="vi">
@@ -357,7 +403,6 @@ if (isset($_GET['export']) && in_array($_GET['export'], ['excel', 'pdf'], true))
 <style>
   @page { size: A4 landscape; margin: 12mm 10mm; }
   * { box-sizing: border-box; }
-  /* 🔧 ĐỔI FONT CHỮ THÀNH TIMES NEW ROMAN */
   body {
     font-family: 'Times New Roman', Times, serif;
     color: #1b1b1b; margin: 0; padding: 20px 24px;
@@ -405,7 +450,6 @@ if (isset($_GET['export']) && in_array($_GET['export'], ['excel', 'pdf'], true))
 </head>
 <body>
   <div class="print-header">
-    <!-- 🔧 ĐỌC TỪ CAU_HINH -->
     <div class="bv"><?php echo htmlspecialchars($ten_benh_vien); ?></div>
     <?php if ($dia_chi_bv !== ''): ?>
       <div class="bv-sub"><?php echo htmlspecialchars($dia_chi_bv); ?></div>
@@ -471,7 +515,6 @@ if (isset($_GET['export']) && in_array($_GET['export'], ['excel', 'pdf'], true))
   </div>
 
   <script>
-    // Tự động mở hộp thoại in sau khi load xong
     window.addEventListener('load', function () {
       setTimeout(function () { window.print(); }, 300);
     });
@@ -558,30 +601,32 @@ if (isset($_GET['export']) && in_array($_GET['export'], ['excel', 'pdf'], true))
     <aside class="sidebar">
       <div>
         <div class="side-title">Khoa</div>
-        <ul class="tree" style="margin-top:8px">
-          <?php if ($is_admin): ?>
+        <ul class="tree tree-list">
+          <?php if ($is_all_khoa_role): ?>
             <li class="<?php echo empty($filter_khoa) ? 'active' : ''; ?>">
-              <a href="lichsusudunggiuong.php" style="text-decoration:none;color:inherit;display:flex;justify-content:space-between;">
+              <a href="lichsusudunggiuong.php" class="tree-link">
                 <span>Tất cả khoa</span>
                 <span class="count"><?php echo $total_records; ?></span>
               </a>
             </li>
             <?php foreach ($ds_khoa as $khoa): ?>
               <li class="<?php echo ($filter_khoa == $khoa['MaKhoa']) ? 'active' : ''; ?>">
-                <a href="?khoa=<?php echo $khoa['MaKhoa']; ?>" style="text-decoration:none;color:inherit;display:flex;justify-content:space-between;">
+                <a href="?khoa=<?php echo $khoa['MaKhoa']; ?>" class="tree-link">
                   <span><?php echo htmlspecialchars($khoa['TenKhoa']); ?></span>
                 </a>
               </li>
             <?php endforeach; ?>
           <?php else: ?>
             <?php foreach ($ds_khoa as $khoa): ?>
-              <li class="active">
-                <span><?php echo htmlspecialchars($khoa['TenKhoa']); ?></span>
-                <span class="count"><?php echo $total_records; ?></span>
+              <li class="<?php echo ($filter_khoa == $khoa['MaKhoa']) ? 'active' : ''; ?>">
+                <a href="?khoa=<?php echo $khoa['MaKhoa']; ?>" class="tree-link">
+                  <span><?php echo htmlspecialchars($khoa['TenKhoa']); ?></span>
+                  <span class="count"><?php echo $total_records; ?></span>
+                </a>
               </li>
             <?php endforeach; ?>
             <?php if (empty($ds_khoa)): ?>
-              <li style="color:#a8231a;font-style:italic;">Chưa được gán khoa</li>
+              <li class="tree-item-empty danger">Chưa được gán khoa</li>
             <?php endif; ?>
           <?php endif; ?>
         </ul>
@@ -589,22 +634,15 @@ if (isset($_GET['export']) && in_array($_GET['export'], ['excel', 'pdf'], true))
 
       <div>
         <div class="side-title">Buồng</div>
-        <ul class="tree" style="margin-top:8px">
+        <ul class="tree tree-list">
           <?php if (empty($ds_phong)): ?>
-            <li style="color:#999;font-style:italic;">Không có buồng</li>
+            <li class="tree-item-empty muted">Không có buồng</li>
           <?php else: ?>
             <?php foreach ($ds_phong as $phong): ?>
               <li><?php echo htmlspecialchars($phong['TenPhong']); ?></li>
             <?php endforeach; ?>
           <?php endif; ?>
         </ul>
-      </div>
-
-      <div class="legend">
-        <div class="side-title" style="margin-bottom:4px">Chú thích</div>
-        <div class="legend-item"><span class="swatch sw-current"></span> Đang sử dụng</div>
-        <div class="legend-item"><span class="swatch sw-finished"></span> Đã xuất viện</div>
-        <div class="legend-item"><span class="swatch sw-transfer"></span> Chuyển giường</div>
       </div>
     </aside>
 
@@ -616,8 +654,8 @@ if (isset($_GET['export']) && in_array($_GET['export'], ['excel', 'pdf'], true))
           Lịch sử sử dụng giường
           <span>
             ·
-            <?php if ($is_admin): ?>
-              Báo cáo chi tiết
+            <?php if ($is_all_khoa_role): ?>
+              Báo cáo chi tiết (Tất cả khoa)
             <?php else: ?>
               Khoa <?php echo htmlspecialchars($user_ten_khoa ?: 'của bạn'); ?>
             <?php endif; ?>
@@ -631,7 +669,7 @@ if (isset($_GET['export']) && in_array($_GET['export'], ['excel', 'pdf'], true))
           <div class="lbl">Tổng lượt sử dụng</div>
           <div class="val"><?php echo number_format($tong_luot_su_dung, 0, ',', '.'); ?></div>
           <div class="sub">
-            <?php echo $is_admin ? 'Toàn viện' : 'Khoa ' . htmlspecialchars($user_ten_khoa); ?>
+            <?php echo $is_all_khoa_role ? 'Toàn viện' : 'Khoa ' . htmlspecialchars($user_ten_khoa); ?>
           </div>
         </div>
         <div class="stat active">
@@ -662,10 +700,10 @@ if (isset($_GET['export']) && in_array($_GET['export'], ['excel', 'pdf'], true))
           <input type="date" name="den_ngay" id="input-den-ngay" value="<?php echo htmlspecialchars($filter_den_ngay); ?>">
         </div>
 
-        <?php if ($is_admin): ?>
+        <?php if ($is_all_khoa_role): ?>
         <div class="filter-group">
           <label>Khoa</label>
-          <select name="khoa">
+          <select name="khoa" id="filter-khoa">
             <option value="">Tất cả khoa</option>
             <?php foreach ($ds_khoa as $khoa): ?>
               <option value="<?php echo $khoa['MaKhoa']; ?>" <?php echo ($filter_khoa == $khoa['MaKhoa']) ? 'selected' : ''; ?>>
@@ -684,7 +722,7 @@ if (isset($_GET['export']) && in_array($_GET['export'], ['excel', 'pdf'], true))
 
         <div class="filter-group">
           <label>Buồng</label>
-          <select name="phong">
+          <select name="phong" id="filter-phong">
             <option value="">Tất cả buồng</option>
             <?php foreach ($ds_phong as $phong): ?>
               <option value="<?php echo $phong['MaPhong']; ?>" <?php echo ($filter_phong == $phong['MaPhong']) ? 'selected' : ''; ?>>
@@ -726,28 +764,27 @@ if (isset($_GET['export']) && in_array($_GET['export'], ['excel', 'pdf'], true))
         <table class="data-table">
           <thead>
             <tr>
-              <th style="width:44px"><input type="checkbox"></th>
-              <th style="width:110px">Mã giường</th>
+              <th class="col-cb"><input type="checkbox"></th>
+              <th class="col-bed-code">Mã giường</th>
               <th>Bệnh nhân</th>
-              <th style="width:140px">Khoa / Buồng</th>
-              <th style="width:120px">Ngày vào</th>
-              <th style="width:120px">Ngày ra</th>
-              <th style="width:110px">Thời gian nằm</th>
-              <th style="width:130px">Trạng thái</th>
-              <th style="width:80px"></th>
+              <th class="col-dept">Khoa / Buồng</th>
+              <th class="col-date-in">Ngày vào</th>
+              <th class="col-date-out">Ngày ra</th>
+              <th class="col-duration">Thời gian nằm</th>
+              <th class="col-status">Trạng thái</th>
             </tr>
           </thead>
           <tbody>
             <?php if (empty($ds_lich_su)): ?>
-                <tr><td colspan="9" style="text-align: center; padding: 20px;">
-                  <?php if (!$is_admin && empty($user_ma_khoa)): ?>
+                <tr><td colspan="8" class="table-empty-cell">
+                  <?php if (!$is_all_khoa_role && empty($allowed_khoa)): ?>
                     ⚠️ Tài khoản của bạn chưa được gán Khoa.
                   <?php else: ?>
                     Không có dữ liệu lịch sử.
                   <?php endif; ?>
                 </td></tr>
             <?php else: ?>
-                <?php foreach ($ds_lich_su as $row): 
+                <?php foreach ($ds_lich_su as $row):
                     $tuoi = tinhTuoi($row['NgaySinh']);
                     $ngay_vao = date('d/m/Y', strtotime($row['NgayGioTiepNhan']));
                     $ngay_ra = $row['NgayRa'] ? date('d/m/Y', strtotime($row['NgayRa'])) : '—';
@@ -774,11 +811,6 @@ if (isset($_GET['export']) && in_array($_GET['export'], ['excel', 'pdf'], true))
                   <td class="muted"><?php echo $ngay_ra; ?></td>
                   <td><span class="duration <?php echo $duration_class; ?>"><?php echo $thoi_gian_nam; ?></span></td>
                   <td><span class="status <?php echo $status_info['class']; ?>"><?php echo $status_info['text']; ?></span></td>
-                  <td>
-                    <button class="icon-btn" title="Xem chi tiết">
-                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7z"/></svg>
-                    </button>
-                  </td>
                 </tr>
                 <?php endforeach; ?>
             <?php endif; ?>
@@ -795,13 +827,13 @@ if (isset($_GET['export']) && in_array($_GET['export'], ['excel', 'pdf'], true))
               <a href="?page=<?php echo $page - 1; ?>&khoa=<?php echo urlencode($filter_khoa); ?>&phong=<?php echo urlencode($filter_phong); ?>&status=<?php echo urlencode($filter_status); ?>&tu_ngay=<?php echo urlencode($filter_tu_ngay); ?>&den_ngay=<?php echo urlencode($filter_den_ngay); ?>" class="page-btn">‹ Trước</a>
           <?php endif; ?>
 
-          <?php 
+          <?php
           $start_page = max(1, $page - 2);
           $end_page = min($total_pages, $page + 2);
-          
+
           if ($start_page > 1) echo '<span class="page-btn">...</span>';
-          
-          for ($i = $start_page; $i <= $end_page; $i++): 
+
+          for ($i = $start_page; $i <= $end_page; $i++):
           ?>
               <a href="?page=<?php echo $i; ?>&khoa=<?php echo urlencode($filter_khoa); ?>&phong=<?php echo urlencode($filter_phong); ?>&status=<?php echo urlencode($filter_status); ?>&tu_ngay=<?php echo urlencode($filter_tu_ngay); ?>&den_ngay=<?php echo urlencode($filter_den_ngay); ?>" class="page-btn <?php echo ($i == $page) ? 'active' : ''; ?>"><?php echo $i; ?></a>
           <?php endfor; ?>
@@ -825,27 +857,26 @@ if (isset($_GET['export']) && in_array($_GET['export'], ['excel', 'pdf'], true))
     <div class="sb-item"><span class="sb-dot"></span> Sẵn sàng</div>
     <div class="sb-item">
       Khoảng thời gian: <?php echo date('d/m/Y', strtotime($filter_tu_ngay)); ?> – <?php echo date('d/m/Y', strtotime($filter_den_ngay)); ?>
-      <?php if (!$is_admin && $user_ten_khoa): ?>
+      <?php if (!$is_all_khoa_role && $user_ten_khoa): ?>
         · Khoa: <strong><?php echo htmlspecialchars($user_ten_khoa); ?></strong>
       <?php endif; ?>
     </div>
     <div class="spacer"></div>
     <div class="sb-item"><?php echo number_format($total_records, 0, ',', '.'); ?> bản ghi</div>
     <div class="sb-item">NV: <?php echo htmlspecialchars($ho_ten_nv); ?> — <?php echo htmlspecialchars($vai_tro_nv); ?></div>
-    <div class="sb-item"><?php echo date('d/m/Y H:i'); ?></div>
+    <div class="sb-item" id="realtime-clock"><?php echo date('d/m/Y H:i:s'); ?></div>
   </footer>
 
 </div>
 
 <script>
-/**
- * Mở trang xuất file với tất cả tham số lọc hiện tại
- * @param {string} loai  'excel' | 'pdf' (pdf = mở trang In/Lưu PDF)
- */
+    const IS_ADMIN = <?php echo $is_all_khoa_role ? 'true' : 'false'; ?>;
+    const ALL_ROOMS_BY_KHOA = <?php echo json_encode($js_phong_map); ?>;
+</script>
+
+<script>
 function xuatFile(loai) {
   var params = new URLSearchParams();
-
-  // Gắn bộ lọc hiện tại từ form
   var form = document.getElementById('form-filter');
   if (form) {
     var fd = new FormData(form);
@@ -853,28 +884,21 @@ function xuatFile(loai) {
       if (value !== '' && value !== null) params.set(key, value);
     });
   }
-
   params.set('export', loai);
-
   var url = 'lichsusudunggiuong.php?' + params.toString();
-
   if (loai === 'pdf') {
-    // Mở tab mới để in/lưu PDF
     window.open(url, '_blank');
   } else {
-    // Excel: tải trực tiếp
     window.location.href = url;
   }
 }
 
-// ==================== 🔧 XỬ LÝ LỌC NHANH ====================
 document.addEventListener('DOMContentLoaded', function() {
     const formFilter = document.getElementById('form-filter');
     const inputTuNgay = document.getElementById('input-tu-ngay');
     const inputDenNgay = document.getElementById('input-den-ngay');
     const quickChips = document.querySelectorAll('.quick-chip');
 
-    // Hàm format ngày sang YYYY-MM-DD
     function formatDate(date) {
         const year = date.getFullYear();
         const month = String(date.getMonth() + 1).padStart(2, '0');
@@ -882,19 +906,15 @@ document.addEventListener('DOMContentLoaded', function() {
         return `${year}-${month}-${day}`;
     }
 
-    // Hàm xóa trạng thái active của tất cả các nút
     function removeActiveChips() {
         quickChips.forEach(chip => chip.classList.remove('active'));
     }
 
-    // Xử lý sự kiện click cho từng nút
     quickChips.forEach(chip => {
         chip.addEventListener('click', function(e) {
             e.preventDefault();
-            
             const range = this.getAttribute('data-range');
             if (range === 'custom') {
-                // Nếu chọn Tùy chọn, chỉ cần focus vào ô Từ ngày, không submit
                 removeActiveChips();
                 this.classList.add('active');
                 inputTuNgay.focus();
@@ -902,53 +922,42 @@ document.addEventListener('DOMContentLoaded', function() {
             }
 
             const today = new Date();
-            today.setHours(0, 0, 0, 0); // Đưa về 00:00:00
+            today.setHours(0, 0, 0, 0);
             let startDate = new Date(today);
             let endDate = new Date(today);
 
             switch (range) {
                 case 'today':
-                    // Hôm nay: Từ hôm nay đến hôm nay
                     break;
                 case 'this_week':
-                    // Tuần này: Thứ 2 đến Chủ nhật
-                    const dayOfWeek = today.getDay() || 7; // Lấy 1-7 (T2 -> CN)
-                    startDate.setDate(today.getDate() - dayOfWeek + 1); // Thứ 2
-                    endDate.setDate(startDate.getDate() + 6); // Chủ nhật
+                    const dayOfWeek = today.getDay() || 7;
+                    startDate.setDate(today.getDate() - dayOfWeek + 1);
+                    endDate.setDate(startDate.getDate() + 6);
                     break;
                 case 'this_month':
-                    // Tháng này: Ngày 1 đến ngày cuối tháng
                     startDate = new Date(today.getFullYear(), today.getMonth(), 1);
                     endDate = new Date(today.getFullYear(), today.getMonth() + 1, 0);
                     break;
                 case 'this_quarter':
-                    // Quý này
                     const currentQuarter = Math.floor(today.getMonth() / 3);
                     startDate = new Date(today.getFullYear(), currentQuarter * 3, 1);
                     endDate = new Date(today.getFullYear(), (currentQuarter + 1) * 3, 0);
                     break;
                 case 'this_year':
-                    // Năm nay
                     startDate = new Date(today.getFullYear(), 0, 1);
                     endDate = new Date(today.getFullYear(), 11, 31);
                     break;
             }
 
-            // Cập nhật giá trị vào ô input
             inputTuNgay.value = formatDate(startDate);
             inputDenNgay.value = formatDate(endDate);
 
-            // Đánh dấu nút active
             removeActiveChips();
             this.classList.add('active');
-
-            // Submit form để tải lại trang với bộ lọc mới
             formFilter.submit();
         });
     });
 
-    // Tự động highlight nút Lọc nhanh tương ứng khi tải trang (dựa vào ngày hiện tại)
-    // (Chỉ mang tính chất giao diện, nếu ngày sửa thủ công thì sẽ không có nút nào active)
     const currentTuNgay = inputTuNgay.value;
     const currentDenNgay = inputDenNgay.value;
     const todayStr = formatDate(new Date());
@@ -956,8 +965,67 @@ document.addEventListener('DOMContentLoaded', function() {
     if (currentTuNgay === todayStr && currentDenNgay === todayStr) {
         document.querySelector('.quick-chip[data-range="today"]')?.classList.add('active');
     }
-    // Bạn có thể mở rộng logic check này cho Tuần/Tháng/Quý/Năm nếu muốn
 });
+
+document.addEventListener('DOMContentLoaded', function() {
+    if (!IS_ADMIN) return;
+
+    const selectKhoa = document.getElementById('filter-khoa');
+    const selectPhong = document.getElementById('filter-phong');
+    const currentPhongSelected = "<?php echo htmlspecialchars($filter_phong); ?>";
+
+    function updatePhongDropdown() {
+        const selectedKhoa = selectKhoa.value;
+        selectPhong.innerHTML = '<option value="">Tất cả buồng</option>';
+
+        let roomsToDisplay = [];
+        if (selectedKhoa === "") {
+            Object.keys(ALL_ROOMS_BY_KHOA).forEach(khoaId => {
+                roomsToDisplay = roomsToDisplay.concat(ALL_ROOMS_BY_KHOA[khoaId]);
+            });
+            roomsToDisplay.sort((a, b) => a.TenPhong.localeCompare(b.TenPhong, 'vi'));
+        } else {
+            roomsToDisplay = ALL_ROOMS_BY_KHOA[selectedKhoa] || [];
+        }
+
+        roomsToDisplay.forEach(room => {
+            const opt = document.createElement('option');
+            opt.value = room.MaPhong;
+            opt.textContent = room.TenPhong;
+            if (room.MaPhong == currentPhongSelected) {
+                opt.selected = true;
+            }
+            selectPhong.appendChild(opt);
+        });
+    }
+
+    selectKhoa.addEventListener('change', updatePhongDropdown);
+    updatePhongDropdown();
+});
+
+(function () {
+    const clockEl = document.getElementById('realtime-clock');
+    if (!clockEl) return;
+
+    function pad2(n) {
+        return String(n).padStart(2, '0');
+    }
+
+    function updateClock() {
+        const now = new Date();
+        const day = pad2(now.getDate());
+        const month = pad2(now.getMonth() + 1);
+        const year = now.getFullYear();
+        const hours = pad2(now.getHours());
+        const minutes = pad2(now.getMinutes());
+        const seconds = pad2(now.getSeconds());
+
+        clockEl.textContent = `${day}/${month}/${year} ${hours}:${minutes}:${seconds}`;
+    }
+
+    updateClock();
+    setInterval(updateClock, 1000);
+})();
 </script>
 
 </body>

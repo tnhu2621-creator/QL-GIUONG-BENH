@@ -1,13 +1,5 @@
 <?php
-/**
- * ============================================================
- * QUẢN LÝ DANH MỤC — Tầng / Khoa / Phòng / Giường
- * Hệ thống Quản lý Giường bệnh — Bệnh viện Đa khoa Tâm Trí Cao Lãnh
- * ------------------------------------------------------------
- * Dữ liệu: 100% từ CSDL quanlygiuongbenh.
- * Mọi vai trò được XEM; chỉ Quản trị viên được thêm / sửa / đổi trạng thái / xóa.
- * ============================================================
- */
+
 require_once __DIR__ . '/../config/auth.php';
 yeuCauDangNhap();
 require_once __DIR__ . '/../config/database.php';
@@ -26,7 +18,7 @@ if (!$ketNoiThanhCong) {
 try { date_default_timezone_set(coreCauHinh($pdo, 'mui_gio', 'Asia/Ho_Chi_Minh') ?: 'Asia/Ho_Chi_Minh'); }
 catch (Throwable $e) { date_default_timezone_set('Asia/Ho_Chi_Minh'); }
 
-$ho_ten_nv  = $_SESSION['ho_ten'] ?? 'Khách';
+$ho_ten_nv  = $_SESSION['ho_ten']  ?? 'Khách';
 $vai_tro_nv = nhanVaiTro();
 
 const DM_LOAI = ['tang' => 'Tầng', 'khoa' => 'Khoa', 'phong' => 'Phòng', 'giuong' => 'Giường'];
@@ -65,16 +57,65 @@ function dmDichLoi(NghiepVuException $e): string {
     }
     return $e->getMessage();
 }
-function dmLayMuc(PDO $pdo, string $loai, int $id): ?array {
+function formatBedCode($so_phong, $so_giuong): string {
+    return 'TTG' . $so_phong . $so_giuong;
+}
+function dmLayMapMaHienThiGiuong(PDO $pdo): array {
+    $map = [];
+    try {
+        $st = $pdo->query("SELECT MaCauHinh, GiaTri FROM CAU_HINH WHERE MaCauHinh LIKE 'BED_DISPLAY_CODE_%'");
+        foreach ($st->fetchAll(PDO::FETCH_KEY_PAIR) as $key => $val) {
+            $id = (int)str_replace('BED_DISPLAY_CODE_', '', (string)$key);
+            if ($id > 0 && trim((string)$val) !== '') {
+                $map[$id] = trim((string)$val);
+            }
+        }
+    } catch (Throwable $e) { /* bỏ qua nếu bảng chưa có */ }
+    return $map;
+}
+function dmLuuMaHienThiGiuong(PDO $pdo, int $maGiuong, string $maHienThi): void {
+    $key = 'BED_DISPLAY_CODE_' . $maGiuong;
+    $maHienThi = trim($maHienThi);
+    try {
+        if ($maHienThi === '') {
+            $st = $pdo->prepare("DELETE FROM CAU_HINH WHERE MaCauHinh = ?");
+            $st->execute([$key]);
+            return;
+        }
+        $st = $pdo->prepare("SELECT COUNT(*) FROM CAU_HINH WHERE MaCauHinh = ?");
+        $st->execute([$key]);
+        if ((int)$st->fetchColumn() > 0) {
+            $up = $pdo->prepare("UPDATE CAU_HINH SET GiaTri = ? WHERE MaCauHinh = ?");
+            $up->execute([$maHienThi, $key]);
+        } else {
+            $ins = $pdo->prepare("INSERT INTO CAU_HINH (MaCauHinh, GiaTri) VALUES (?, ?)");
+            $ins->execute([$key, $maHienThi]);
+        }
+    } catch (Throwable $e) {
+        error_log('[danhmuc] Không lưu được mã hiển thị giường #' . $maGiuong . ': ' . $e->getMessage());
+    }
+}
+function dmTenGiuongHienThi(int $maGiuong, $soPhong, $soGiuong, array $mapMaHienThi = []): string {
+    if (!empty($mapMaHienThi[$maGiuong])) {
+        return $mapMaHienThi[$maGiuong];
+    }
+    return formatBedCode($soPhong, $soGiuong);
+}
+function dmLayMuc(PDO $pdo, string $loai, int $id, array $mapMaHienThi = []): ?array {
     $sql = [
         'tang'   => 'SELECT TenTang AS ten, TrangThai, NULL AS cha_loai, NULL AS cha_id FROM TANG WHERE MaTang = ?',
         'khoa'   => "SELECT TenKhoa AS ten, TrangThai, 'tang' AS cha_loai, MaTang AS cha_id FROM KHOA WHERE MaKhoa = ?",
         'phong'  => "SELECT TenPhong AS ten, TrangThai, 'khoa' AS cha_loai, MaKhoa AS cha_id FROM PHONG WHERE MaPhong = ?",
-        'giuong' => "SELECT CONCAT('TTG', p.SoPhong, g.SoGiuong) AS ten, g.TrangThai, 'phong' AS cha_loai, g.MaPhong AS cha_id
+        'giuong' => "SELECT g.MaGiuong, p.SoPhong, g.SoGiuong, g.TrangThai, 'phong' AS cha_loai, g.MaPhong AS cha_id
                        FROM GIUONG g JOIN PHONG p ON p.MaPhong = g.MaPhong WHERE g.MaGiuong = ?",
     ];
     $st = $pdo->prepare($sql[$loai]); $st->execute([$id]);
-    return $st->fetch() ?: null;
+    $row = $st->fetch() ?: null;
+    if (!$row) return null;
+    if ($loai === 'giuong') {
+        $row['ten'] = dmTenGiuongHienThi((int)$row['MaGiuong'], $row['SoPhong'], $row['SoGiuong'], $mapMaHienThi);
+    }
+    return $row;
 }
 function dmDemCon(PDO $pdo, string $loai, int $id): array {
     $q = [
@@ -101,9 +142,6 @@ function getBedStatusClass($tt) {
 }
 function getBedStatusLabel($tt) {
     return ['empty'=>'Trống','occupied'=>'Có BN','cleaning'=>'Vệ sinh','maintenance'=>'Bảo trì'][getBedStatusClass($tt)];
-}
-function formatBedCode($so_phong, $so_giuong) {
-    return 'TTG' . $so_phong . $so_giuong;
 }
 
 // ==================== XỬ LÝ POST ====================
@@ -149,22 +187,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                 ->execute([$soPhong, $parent, $k['MaTang'], $name, $note !== '' ? $note : null]);
                             return ['id' => (int)$pdo->lastInsertId(), 'ten' => $name];
                         }
-                        // giuong
+                        $maPhongChon = (int)($_POST['add-bed-room'] ?? 0);
+                        if ($maPhongChon <= 0) $maPhongChon = $parent;
                         $soGiuong = (int)($_POST['add-bed-number'] ?? 0);
                         $viTri = dmGioiHan((string)($_POST['add-position'] ?? ''), 100, 'Vị trí');
-                        $st = $pdo->prepare('SELECT SoPhong, TrangThai FROM PHONG WHERE MaPhong = ? FOR UPDATE');
-                        $st->execute([$parent]); $p = $st->fetch();
+
+                        $st = $pdo->prepare('SELECT p.SoPhong, p.TrangThai, k.TrangThai AS TTKhoa FROM PHONG p JOIN KHOA k ON p.MaKhoa = k.MaKhoa WHERE p.MaPhong = ? FOR UPDATE');
+                        $st->execute([$maPhongChon]); $p = $st->fetch();
                         if (!$p) coreLoi('Vui lòng chọn phòng chứa giường.');
                         if ($p['TrangThai'] === 'NGUNG_HOAT_DONG') coreLoi('Phòng đang ngừng hoạt động.');
+                        if ($p['TTKhoa'] !== 'HOAT_DONG') coreLoi('Khoa của phòng đang ngừng hoạt động.');
+
                         if ($soGiuong <= 0) {
                             $st = $pdo->prepare('SELECT COALESCE(MAX(SoGiuong), 0) + 1 FROM GIUONG WHERE MaPhong = ?');
-                            $st->execute([$parent]); $soGiuong = (int)$st->fetchColumn();
+                            $st->execute([$maPhongChon]); $soGiuong = (int)$st->fetchColumn();
                         }
                         if ($soGiuong < 1 || $soGiuong > 99) coreLoi('Số giường phải từ 1 đến 99.');
                         $pdo->prepare("INSERT INTO GIUONG (MaPhong, SoGiuong, TrangThai, ViTri, MoTa) VALUES (?, ?, 'TRONG', ?, ?)")
-                            ->execute([$parent, $soGiuong, $viTri !== '' ? $viTri : null, $note !== '' ? $note : null]);
+                            ->execute([$maPhongChon, $soGiuong, $viTri !== '' ? $viTri : null, $note !== '' ? $note : null]);
                         $id = (int)$pdo->lastInsertId();
-                        dmDongBoSoGiuong($pdo, $parent);
+                        dmDongBoSoGiuong($pdo, $maPhongChon);
                         return ['id' => $id, 'ten' => formatBedCode($p['SoPhong'], $soGiuong)];
                     });
                     ghiNhatKy($pdo, 'THEM', DM_LOAI[$type] . ' ' . $kq['ten'], 'THANH_CONG', 'Thêm mới từ Quản lý danh mục');
@@ -177,9 +219,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $id = (int)($_POST['edit-code'] ?? 0);
                     $note = dmGioiHan((string)($_POST['edit-note'] ?? ''), 255, 'Ghi chú');
                     $statusMoi = (string)($_POST['edit-status'] ?? '');
+                    $displayCodeInput = dmGioiHan((string)($_POST['edit-display-code'] ?? ''), 50, 'Mã hiển thị');
                     if (!isset(DM_LOAI[$type]) || $id <= 0) coreLoi('Mục cần sửa không hợp lệ.');
-                    $ten = coreTrongGiaoDich($pdo, function () use ($pdo, $type, $id, $note, $statusMoi) {
-                        $hien = dmLayMuc($pdo, $type, $id);
+                    $ten = coreTrongGiaoDich($pdo, function () use ($pdo, $type, $id, $note, $statusMoi, $displayCodeInput) {
+                        $mapCurrent = dmLayMapMaHienThiGiuong($pdo);
+                        $hien = dmLayMuc($pdo, $type, $id, $mapCurrent);
                         if (!$hien) coreLoi('Mục cần sửa không tồn tại.');
                         $ghiNote = $note !== '' ? $note : null;
                         if ($type === 'tang') {
@@ -193,14 +237,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             $soPhong = dmGioiHan((string)($_POST['edit-room-code'] ?? ''), 10, 'Mã phòng', true);
                             $pdo->prepare('UPDATE PHONG SET TenPhong = ?, SoPhong = ?, MoTa = ? WHERE MaPhong = ?')->execute([$name, $soPhong, $ghiNote, $id]);
                         } else {
-                            // Cập nhật giường: bao gồm chuyển phòng
                             $soGiuong = (int)($_POST['edit-bed-number'] ?? 0);
                             $viTri = dmGioiHan((string)($_POST['edit-position'] ?? ''), 100, 'Vị trí');
                             $newMaPhong = (int)($_POST['edit-room-id'] ?? 0);
-                            
+
                             if ($soGiuong < 1 || $soGiuong > 99) coreLoi('Số giường phải từ 1 đến 99.');
-                            
-                            // Validate phòng mới
+
                             $st = $pdo->prepare("SELECT TrangThai FROM PHONG WHERE MaPhong = ?");
                             $st->execute([$newMaPhong]);
                             $ttPhongMoi = $st->fetchColumn();
@@ -209,8 +251,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                             $pdo->prepare('UPDATE GIUONG SET SoGiuong = ?, ViTri = ?, MoTa = ?, MaPhong = ? WHERE MaGiuong = ?')
                                 ->execute([$soGiuong, $viTri !== '' ? $viTri : null, $ghiNote, $newMaPhong, $id]);
-                            
-                            // Đồng bộ số giường phòng mới và phòng cũ (nếu có chuyển)
+                            dmLuuMaHienThiGiuong($pdo, $id, $displayCodeInput);
+
                             dmDongBoSoGiuong($pdo, $newMaPhong);
                             if ($hien['cha_id'] && $hien['cha_id'] != $newMaPhong) {
                                 dmDongBoSoGiuong($pdo, (int)$hien['cha_id']);
@@ -223,19 +265,38 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                 coreDoiTrangThaiGiuong($pdo, $id, $ttMoi);
                             }
                         } elseif ($statusMoi !== '' && $statusMoi !== $hien['TrangThai']) {
-                            if (!isset(DM_TRANG_THAI[$statusMoi]) || ($type !== 'phong' && $statusMoi === 'BAO_TRI')) coreLoi('Trạng thái không hợp lệ.');
+                            if (!isset(DM_TRANG_THAI[$statusMoi]) || ($type !== 'phong' && $statusMoi === 'BAO_TRI')) {
+                                coreLoi('Trạng thái không hợp lệ.');
+                            }
                             if ($statusMoi === 'HOAT_DONG') {
-                                if ($type === 'khoa') $c = $pdo->prepare('SELECT t.TenTang, t.TrangThai FROM KHOA k JOIN TANG t ON t.MaTang = k.MaTang WHERE k.MaKhoa = ?');
-                                elseif ($type === 'phong') $c = $pdo->prepare('SELECT k.TenKhoa, k.TrangThai FROM PHONG p JOIN KHOA k ON k.MaKhoa = p.MaKhoa WHERE p.MaPhong = ?');
-                                else $c = null;
+                                if ($type === 'khoa') {
+                                    $c = $pdo->prepare('SELECT t.TenTang, t.TrangThai FROM KHOA k JOIN TANG t ON t.MaTang = k.MaTang WHERE k.MaKhoa = ?');
+                                } elseif ($type === 'phong') {
+                                    $c = $pdo->prepare('SELECT k.TenKhoa, k.TrangThai FROM PHONG p JOIN KHOA k ON k.MaKhoa = p.MaKhoa WHERE p.MaPhong = ?');
+                                } else {
+                                    $c = null;
+                                }
                                 if ($c) {
-                                    $c->execute([$id]); $cha = $c->fetch(PDO::FETCH_NUM);
-                                    if ($cha && $cha[1] !== 'HOAT_DONG') coreLoi('Hãy bật hoạt động cho "' . $cha[0] . '" trước.');
+                                    $c->execute([$id]);
+                                    $cha = $c->fetch(PDO::FETCH_NUM);
+                                    if ($cha && $cha[1] !== 'HOAT_DONG') {
+                                        coreLoi('Hãy bật hoạt động cho "' . $cha[0] . '" trước.');
+                                    }
+                                }
+                            } else {
+                                if (coreDemGiuongCoBenhNhan($pdo, $type, $id) > 0) {
+                                    coreLoi('Còn bệnh nhân đang nằm tại đây nên chưa thể ngừng hoạt động hoặc bảo trì.');
                                 }
                             }
-                            coreDoiTrangThaiDanhMuc($pdo, $type, $id, $statusMoi);
+
+                            if ($type === 'phong') {
+                                $pdo->prepare('UPDATE PHONG SET TrangThai = ? WHERE MaPhong = ?')->execute([$statusMoi, $id]);
+                            } else {
+                                coreDoiTrangThaiDanhMuc($pdo, $type, $id, $statusMoi);
+                            }
                         }
-                        return dmLayMuc($pdo, $type, $id)['ten'];
+                        $mapSau = dmLayMapMaHienThiGiuong($pdo);
+                        return dmLayMuc($pdo, $type, $id, $mapSau)['ten'];
                     });
                     ghiNhatKy($pdo, 'SUA', DM_LOAI[$type] . ' ' . $ten, 'THANH_CONG', 'Cập nhật từ Quản lý danh mục');
                     dmFlash('success', 'Đã cập nhật ' . mb_strtolower(DM_LOAI[$type], 'UTF-8') . ' ' . $ten . ' thành công.');
@@ -246,21 +307,41 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $type = (string)($_POST['delete-type'] ?? '');
                     $id = (int)($_POST['delete-code'] ?? 0);
                     if (!isset(DM_LOAI[$type]) || $id <= 0) coreLoi('Mục cần xóa không hợp lệ.');
-                    $muc = dmLayMuc($pdo, $type, $id);
+                    $mapCurrent = dmLayMapMaHienThiGiuong($pdo);
+                    $muc = dmLayMuc($pdo, $type, $id, $mapCurrent);
                     if (!$muc) coreLoi('Mục cần xóa không tồn tại.');
                     coreTrongGiaoDich($pdo, function () use ($pdo, $type, $id, $muc) {
-                        if ($lyDo = coreLyDoKhongXoaDuoc($pdo, $type, $id)) coreLoi($lyDo);
+                        $lyDo = coreLyDoKhongXoaDuoc($pdo, $type, $id);
+                        if ($type === 'phong' && coreDemGiuongCoBenhNhan($pdo, 'phong', $id) === 0) {
+                            $in = "'" . implode("','", CORE_LUOT_DANG_MO) . "'";
+                            $stTn = $pdo->prepare(
+                                "SELECT COUNT(*) FROM TIEP_NHAN_NOI_TRU tn
+                                 LEFT JOIN GIUONG g ON g.MaGiuong = tn.BenhNhanDangNoiTru
+                                 WHERE tn.TrangThai IN ($in) AND g.MaPhong = ?"
+                            );
+                            $stTn->execute([$id]);
+                            if ((int)$stTn->fetchColumn() > 0) {
+                                coreLoi('Phòng đang có bệnh nhân điều trị, không thể xóa.');
+                            }
+                            $lyDo = null;
+                        }
+                        if ($lyDo) coreLoi($lyDo);
+
                         if ($type === 'giuong') {
                             $pdo->prepare('DELETE FROM GIUONG WHERE MaGiuong = ?')->execute([$id]);
+                            dmLuuMaHienThiGiuong($pdo, $id, '');
                             dmDongBoSoGiuong($pdo, (int)$muc['cha_id']);
                         } elseif ($type === 'phong') {
+                            $pdo->prepare('DELETE pg FROM PHAN_GIUONG pg JOIN GIUONG g ON g.MaGiuong = pg.MaGiuong WHERE g.MaPhong = ?')->execute([$id]);
                             $pdo->prepare('DELETE FROM GIUONG WHERE MaPhong = ?')->execute([$id]);
                             $pdo->prepare('DELETE FROM PHONG WHERE MaPhong = ?')->execute([$id]);
                         } elseif ($type === 'khoa') {
+                            $pdo->prepare('DELETE pg FROM PHAN_GIUONG pg JOIN GIUONG g ON g.MaGiuong = pg.MaGiuong JOIN PHONG p ON p.MaPhong = g.MaPhong WHERE p.MaKhoa = ?')->execute([$id]);
                             $pdo->prepare('DELETE g FROM GIUONG g JOIN PHONG p ON g.MaPhong = p.MaPhong WHERE p.MaKhoa = ?')->execute([$id]);
                             $pdo->prepare('DELETE FROM PHONG WHERE MaKhoa = ?')->execute([$id]);
                             $pdo->prepare('DELETE FROM KHOA WHERE MaKhoa = ?')->execute([$id]);
                         } else {
+                            $pdo->prepare('DELETE pg FROM PHAN_GIUONG pg JOIN GIUONG g ON g.MaGiuong = pg.MaGiuong JOIN PHONG p ON p.MaPhong = g.MaPhong WHERE p.MaTang = ?')->execute([$id]);
                             $pdo->prepare('DELETE g FROM GIUONG g JOIN PHONG p ON g.MaPhong = p.MaPhong WHERE p.MaTang = ?')->execute([$id]);
                             $pdo->prepare('DELETE FROM PHONG WHERE MaTang = ?')->execute([$id]);
                             $pdo->prepare('DELETE FROM KHOA WHERE MaTang = ?')->execute([$id]);
@@ -297,6 +378,8 @@ unset($_SESSION['flash_danhmuc']);
 $laAdmin = laAdmin();
 
 try {
+    $mapMaHienThiGiuong = dmLayMapMaHienThiGiuong($pdo);
+
     $tong_tang   = (int)$pdo->query('SELECT COUNT(*) FROM TANG')->fetchColumn();
     $tong_khoa   = (int)$pdo->query('SELECT COUNT(*) FROM KHOA')->fetchColumn();
     $tong_phong  = (int)$pdo->query('SELECT COUNT(*) FROM PHONG')->fetchColumn();
@@ -304,18 +387,17 @@ try {
 
     $ds_tang_all  = $pdo->query("SELECT MaTang, TenTang FROM TANG WHERE TrangThai = 'HOAT_DONG' ORDER BY MaTang")->fetchAll();
     $ds_khoa_all  = $pdo->query("SELECT MaKhoa, TenKhoa FROM KHOA WHERE TrangThai = 'HOAT_DONG' ORDER BY TenKhoa")->fetchAll();
-    
-    // Cập nhật truy vấn để lấy thêm Tên Khoa và Tên Tầng cho dropdown chuyển phòng
+
     $ds_phong_all = $pdo->query(
-        "SELECT p.MaPhong, p.TenPhong, p.SoPhong, COALESCE(MAX(g.SoGiuong), 0) + 1 AS tiep,
+        "SELECT p.MaPhong, p.MaKhoa, p.TenPhong, p.SoPhong, COALESCE(MAX(g.SoGiuong), 0) + 1 AS tiep,
                 k.TenKhoa, t.TenTang
-           FROM PHONG p 
+           FROM PHONG p
            JOIN KHOA k ON p.MaKhoa = k.MaKhoa
            JOIN TANG t ON k.MaTang = t.MaTang
            LEFT JOIN GIUONG g ON g.MaPhong = p.MaPhong
-          WHERE p.TrangThai <> 'NGUNG_HOAT_DONG' 
-          GROUP BY p.MaPhong, p.TenPhong, p.SoPhong, k.TenKhoa, t.TenTang
-          ORDER BY p.MaPhong"
+          WHERE p.TrangThai <> 'NGUNG_HOAT_DONG'
+          GROUP BY p.MaPhong, p.MaKhoa, p.TenPhong, p.SoPhong, k.TenKhoa, t.TenTang
+          ORDER BY p.TenPhong, p.MaPhong"
     )->fetchAll();
 
     $rows = $pdo->query(
@@ -402,20 +484,45 @@ try {
     if ($selected_item) {
         $dem_con = dmDemCon($pdo, $selected_type, $selected_id);
         $ly_do_khong_xoa = coreLyDoKhongXoaDuoc($pdo, $selected_type, $selected_id);
+        if ($selected_type === 'phong' && coreDemGiuongCoBenhNhan($pdo, 'phong', $selected_id) === 0) {
+            $in = "'" . implode("','", CORE_LUOT_DANG_MO) . "'";
+            $stTn = $pdo->prepare(
+                "SELECT COUNT(*) FROM TIEP_NHAN_NOI_TRU tn
+                 LEFT JOIN GIUONG g ON g.MaGiuong = tn.BenhNhanDangNoiTru
+                 WHERE tn.TrangThai IN ($in) AND g.MaPhong = ?"
+            );
+            $stTn->execute([$selected_id]);
+            $ly_do_khong_xoa = ((int)$stTn->fetchColumn() > 0)
+                ? 'Phòng đang có bệnh nhân điều trị, không thể xóa.'
+                : null;
+        }
         $co_benh_nhan = coreDemGiuongCoBenhNhan($pdo, $selected_type, $selected_id) > 0;
     }
 
-    $moTaMacDinh = ['loai' => 'phong', 'cha' => 0];
+    $moTaMacDinh = [
+        'loai' => 'phong',
+        'cha'  => 0,
+        'khoa' => $selected_item && isset($selected_item['MaKhoa']) ? (int)$selected_item['MaKhoa'] : 0,
+        'phong'=> $selected_item && isset($selected_item['MaPhong']) ? (int)$selected_item['MaPhong'] : 0,
+    ];
     if ($selected_item) {
-        if ($selected_type === 'tang')   $moTaMacDinh = ['loai' => 'khoa',   'cha' => (int)$selected_item['MaTang']];
-        if ($selected_type === 'khoa')   $moTaMacDinh = ['loai' => 'phong',  'cha' => (int)$selected_item['MaKhoa']];
-        if ($selected_type === 'phong')  $moTaMacDinh = ['loai' => 'giuong', 'cha' => (int)$selected_item['MaPhong']];
-        if ($selected_type === 'giuong') $moTaMacDinh = ['loai' => 'giuong', 'cha' => (int)$selected_item['MaPhong']];
+        if ($selected_type === 'tang')   $moTaMacDinh['loai'] = 'khoa';
+        if ($selected_type === 'khoa')   $moTaMacDinh['loai'] = 'phong';
+        if ($selected_type === 'phong')  $moTaMacDinh['loai'] = 'giuong';
+        if ($selected_type === 'giuong') $moTaMacDinh['loai'] = 'giuong';
     }
+
     $duLieuJs = [
         'tang'  => array_map(function($t) { return ['id' => (int)$t['MaTang'], 'ten' => $t['TenTang']]; }, $ds_tang_all),
         'khoa'  => array_map(function($k) { return ['id' => (int)$k['MaKhoa'], 'ten' => $k['TenKhoa']]; }, $ds_khoa_all),
-        'phong' => array_map(function($p) { return ['id' => (int)$p['MaPhong'], 'ten' => $p['TenPhong'] . ' (' . $p['SoPhong'] . ')', 'tiep' => min(99, (int)$p['tiep'])]; }, $ds_phong_all),
+        'phong' => array_map(function($p) {
+            return [
+                'id'      => (int)$p['MaPhong'],
+                'khoa_id' => (int)$p['MaKhoa'],
+                'ten'     => $p['TenPhong'] . ' (' . $p['SoPhong'] . ')',
+                'tiep'    => min(99, (int)$p['tiep']),
+            ];
+        }, $ds_phong_all),
         'macDinh' => $moTaMacDinh,
     ];
 } catch (PDOException $e) {
@@ -425,8 +532,8 @@ try {
     exit;
 }
 
-function dmTenMuc(string $loai, array $it): string {
-    if ($loai === 'giuong') return formatBedCode($it['SoPhong'], $it['SoGiuong']);
+function dmTenMuc(string $loai, array $it, array $mapMaHienThi = []): string {
+    if ($loai === 'giuong') return dmTenGiuongHienThi((int)$it['MaGiuong'], $it['SoPhong'], $it['SoGiuong'], $mapMaHienThi);
     if ($loai === 'phong') return $it['TenPhong'];
     if ($loai === 'khoa') return $it['TenKhoa'];
     return $it['TenTang'];
@@ -455,14 +562,15 @@ function dmRenderTrangThai(string $loai, array $it, bool $coBenhNhan): void {
            . '<span class="dot ' . $dot . '"></span> ' . h($nhan) . '</label>';
     }
 }
-function dmRenderTruongSua(string $loai, array $it, bool $coBN, array $con, array $ds_phong = []): void {
+function dmRenderTruongSua(string $loai, array $it, bool $coBN, array $con, array $ds_phong = [], array $mapMaHienThi = []): void {
     if ($loai === 'giuong') {
+        $maHienThiVal = dmTenGiuongHienThi((int)$it['MaGiuong'], $it['SoPhong'], $it['SoGiuong'], $mapMaHienThi);
         echo '<div class="form-row">'
-           . '<div class="form-group"><label>Số giường <span class="req">*</span></label><input type="number" name="edit-bed-number" min="1" max="99" required value="' . (int)$it['SoGiuong'] . '"></div>'
-           . '<div class="form-group"><label>Vị trí</label><input type="text" name="edit-position" maxlength="100" value="' . h($it['ViTri'] ?? '') . '"></div></div>';
-        
-        // Dropdown chọn phòng mới
+           . '<div class="form-group"><label>Mã hiển thị</label><input type="text" name="edit-display-code" maxlength="50" value="' . h($maHienThiVal) . '" placeholder="Mặc định: ' . h(formatBedCode($it['SoPhong'], $it['SoGiuong'])) . '"></div>'
+           . '<div class="form-group"><label>Số giường <span class="req">*</span></label><input type="number" name="edit-bed-number" min="1" max="99" required value="' . (int)$it['SoGiuong'] . '"></div></div>';
+
         echo '<div class="form-row">'
+           . '<div class="form-group"><label>Vị trí</label><input type="text" name="edit-position" maxlength="100" value="' . h($it['ViTri'] ?? '') . '"></div>'
            . '<div class="form-group"><label>Chuyển đến Phòng <span class="req">*</span></label>'
            . '<select name="edit-room-id" class="edit-room-select" required>';
         foreach ($ds_phong as $p) {
@@ -471,13 +579,11 @@ function dmRenderTruongSua(string $loai, array $it, bool $coBN, array $con, arra
                  . h($p['TenPhong']) . ' (' . h($p['SoPhong']) . ')'
                  . "</option>";
         }
-        echo '</select></div>'
-           . '<div class="form-group"><label>Thuộc Khoa</label><input type="text" class="edit-khoa-display" value="' . h($it['TenKhoa']) . '" disabled></div>'
-           . '</div>';
-        
+        echo '</select></div></div>';
+
         echo '<div class="form-row">'
+           . '<div class="form-group"><label>Thuộc Khoa</label><input type="text" class="edit-khoa-display" value="' . h($it['TenKhoa']) . '" disabled></div>'
            . '<div class="form-group"><label>Thuộc Tầng</label><input type="text" class="edit-tang-display" value="' . h($it['TenTang']) . '" disabled></div>'
-           . '<div class="form-group"></div>' // Giữ khoảng trống cho đẹp
            . '</div>';
     } elseif ($loai === 'phong') {
         echo '<div class="form-row">'
@@ -503,7 +609,7 @@ function dmRenderTruongSua(string $loai, array $it, bool $coBN, array $con, arra
             ? 'Giường đang có bệnh nhân: hãy chuyển giường hoặc làm thủ tục xuất viện trước khi đổi trạng thái.'
             : 'Còn bệnh nhân đang nằm tại đây nên chưa thể ngừng hoạt động hoặc bảo trì.') . '</span>';
     } elseif ($loai === 'giuong') {
-        echo '<span class="dm-note">Trạng thái "Có bệnh nhân" do chức năng phân giường đặt, không chọn thủ công.</span>';
+        echo '<span class="dm-note">Để trống "Mã hiển thị" nếu muốn tự động ghép theo mẫu TTG + Mã phòng + Số giường. Trạng thái "Có bệnh nhân" do chức năng phân giường đặt.</span>';
     } else {
         echo '<span class="dm-note">Mục ngừng hoạt động sẽ không xuất hiện khi tiếp nhận và phân giường.</span>';
     }
@@ -530,9 +636,6 @@ function dmRenderTruongSua(string $loai, array $it, bool $coBN, array $con, arra
   .dm-block { background: #fde7e5; border: 1px solid #f5d5d2; color: #a8231a; border-radius: 6px; padding: 10px 12px; font-size: 13px; margin-bottom: 10px; }
   .status-opt input:disabled + .dot, .status-opt:has(input:disabled) { opacity: .55; cursor: not-allowed; }
 
-  /* ============================================================
-     CÂY PHÂN CẤP
-     ============================================================ */
   .tree-node > .node-children { display: none; padding-left: 20px; position: relative; }
   .tree-node.open > .node-children { display: block; }
 
@@ -559,7 +662,6 @@ function dmRenderTruongSua(string $loai, array $it, bool $coBN, array $con, arra
   }
   .node-row:hover .node-caret { background: #d7e6f5; color: #005a9e; }
 
-  /* Tên mục: KHÔNG còn là link, chỉ hiển thị */
   .node-row .node-name {
       flex: 1; min-width: 0;
       overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -568,7 +670,6 @@ function dmRenderTruongSua(string $loai, array $it, bool $coBN, array $con, arra
   .tree-node.inactive .node-row .node-name { color: #8a8886; }
   .node-row.selected .node-name { color: #0078d4; }
 
-  /* Icon "Xem chi tiết" ở bên phải (chỉ hiện khi hover) */
   .node-detail {
       display: inline-flex; align-items: center; justify-content: center;
       width: 22px; height: 22px; flex-shrink: 0;
@@ -583,7 +684,6 @@ function dmRenderTruongSua(string $loai, array $it, bool $coBN, array $con, arra
   .node-row:hover .node-detail { opacity: 1; }
   .node-detail:hover { background: #d7e6f5; color: #005a9e; }
 
-  /* Dòng giường không có mũi tên */
   .node-row.bed { padding-left: 40px; }
   .node-row.bed .node-icon { color: #6b7280; }
 </style>
@@ -648,10 +748,16 @@ function dmRenderTruongSua(string $loai, array $it, bool $coBN, array $con, arra
         <?php if (empty($tree)): ?>
           <p style="padding: 20px; color: #666; text-align: center;">Chưa có dữ liệu danh mục trong CSDL.</p>
         <?php else: ?>
-          <?php foreach ($tree as $tang): ?>
+          <?php foreach ($tree as $tang):
+              $is_floor_sel = ($selected_type === 'tang' && $selected_id == $tang['MaTang']);
+          ?>
           <div class="tree-node t-floor<?php echo $tang['TT'] !== 'HOAT_DONG' ? ' inactive' : ''; ?>">
-            <div class="node-row floor" data-level="1">
-              <span class="node-caret"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><polyline points="9 18 15 12 9 6"/></svg></span>
+            <div class="node-row floor <?php echo $is_floor_sel ? 'selected' : ''; ?>" data-level="1">
+              <?php if (!empty($tang['khoa_list'])): ?>
+                <span class="node-caret"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><polyline points="9 18 15 12 9 6"/></svg></span>
+              <?php else: ?>
+                <span class="node-caret" style="visibility:hidden;"></span>
+              <?php endif; ?>
               <svg class="node-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="9" y1="21" x2="9" y2="9"/></svg>
               <span class="node-name"><?php echo h($tang['TenTang']); ?></span><?php echo dmNhanCay($tang['TT']); ?>
               <span class="node-count"><?php echo count($tang['khoa_list']); ?> khoa</span>
@@ -659,10 +765,16 @@ function dmRenderTruongSua(string $loai, array $it, bool $coBN, array $con, arra
             </div>
 
             <div class="node-children">
-              <?php foreach ($tang['khoa_list'] as $khoa): ?>
+              <?php foreach ($tang['khoa_list'] as $khoa):
+                  $is_dept_sel = ($selected_type === 'khoa' && $selected_id == $khoa['MaKhoa']);
+              ?>
               <div class="tree-node t-dept<?php echo $khoa['TT'] !== 'HOAT_DONG' ? ' inactive' : ''; ?>">
-                <div class="node-row dept" data-level="2">
-                  <span class="node-caret"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><polyline points="9 18 15 12 9 6"/></svg></span>
+                <div class="node-row dept <?php echo $is_dept_sel ? 'selected' : ''; ?>" data-level="2">
+                  <?php if (!empty($khoa['phong_list'])): ?>
+                    <span class="node-caret"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><polyline points="9 18 15 12 9 6"/></svg></span>
+                  <?php else: ?>
+                    <span class="node-caret" style="visibility:hidden;"></span>
+                  <?php endif; ?>
                   <svg class="node-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 21h18"/><path d="M5 21V7l7-4 7 4v14"/><path d="M9 21v-6h6v6"/></svg>
                   <span class="node-name"><?php echo h($khoa['TenKhoa']); ?></span><?php echo dmNhanCay($khoa['TT']); ?>
                   <span class="node-count"><?php echo count($khoa['phong_list']); ?> phòng</span>
@@ -670,10 +782,16 @@ function dmRenderTruongSua(string $loai, array $it, bool $coBN, array $con, arra
                 </div>
 
                 <div class="node-children">
-                  <?php foreach ($khoa['phong_list'] as $phong): ?>
+                  <?php foreach ($khoa['phong_list'] as $phong):
+                      $is_room_sel = ($selected_type === 'phong' && $selected_id == $phong['MaPhong']);
+                  ?>
                   <div class="tree-node t-room<?php echo $phong['TT'] !== 'HOAT_DONG' ? ' inactive' : ''; ?>">
-                    <div class="node-row room" data-level="3">
-                      <span class="node-caret"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><polyline points="9 18 15 12 9 6"/></svg></span>
+                    <div class="node-row room <?php echo $is_room_sel ? 'selected' : ''; ?>" data-level="3">
+                      <?php if (!empty($phong['giuong_list'])): ?>
+                        <span class="node-caret"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><polyline points="9 18 15 12 9 6"/></svg></span>
+                      <?php else: ?>
+                        <span class="node-caret" style="visibility:hidden;"></span>
+                      <?php endif; ?>
                       <svg class="node-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="6" width="18" height="12" rx="1"/><path d="M3 12h18"/></svg>
                       <span class="node-name"><?php echo h($phong['TenPhong']); ?></span><?php echo dmNhanCay($phong['TT']); ?>
                       <span class="node-count"><?php echo count($phong['giuong_list']); ?> giường</span>
@@ -683,7 +801,7 @@ function dmRenderTruongSua(string $loai, array $it, bool $coBN, array $con, arra
                       <?php foreach ($phong['giuong_list'] as $g):
                           $st_class = getBedStatusClass($g['TrangThai']);
                           $is_sel = ($selected_type === 'giuong' && $selected_id == $g['MaGiuong']);
-                          $bed_code = formatBedCode($phong['SoPhong'], $g['SoGiuong']);
+                          $bed_code = dmTenGiuongHienThi((int)$g['MaGiuong'], $phong['SoPhong'], $g['SoGiuong'], $mapMaHienThiGiuong);
                       ?>
                       <div class="node-row bed <?php echo $is_sel ? 'selected' : ''; ?>" data-level="4"
                            data-href="?type=giuong&id=<?php echo $g['MaGiuong']; ?>">
@@ -721,7 +839,7 @@ function dmRenderTruongSua(string $loai, array $it, bool $coBN, array $con, arra
             <a href="?type=phong&id=<?php echo (int)($selected_item['MaPhong'] ?? 0); ?>"><?php echo h($selected_item['TenPhong'] ?? '—'); ?></a>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
           <?php endif; ?>
-          <span class="current"><?php echo h(dmTenMuc($selected_type, $selected_item)); ?></span>
+          <span class="current"><?php echo h(dmTenMuc($selected_type, $selected_item, $mapMaHienThiGiuong)); ?></span>
         <?php else: ?>
           <span class="current">Chưa chọn mục nào</span>
         <?php endif; ?>
@@ -759,7 +877,7 @@ function dmRenderTruongSua(string $loai, array $it, bool $coBN, array $con, arra
             <input type="hidden" name="edit-type" value="<?php echo h($selected_type); ?>">
             <input type="hidden" name="edit-code" value="<?php echo (int)$selected_id; ?>">
             <div class="form-group"><label>Mã (ID)</label><input type="text" value="#<?php echo (int)$selected_id; ?>" disabled></div>
-            <?php dmRenderTruongSua($selected_type, $selected_item, $co_benh_nhan, $dem_con, $ds_phong_all); ?>
+            <?php dmRenderTruongSua($selected_type, $selected_item, $co_benh_nhan, $dem_con, $ds_phong_all, $mapMaHienThiGiuong); ?>
             <?php if ($laAdmin): ?>
             <div class="form-actions">
               <button type="button" class="btn btn-secondary" onclick="window.location.reload();">Hủy bỏ</button>
@@ -776,7 +894,7 @@ function dmRenderTruongSua(string $loai, array $it, bool $coBN, array $con, arra
             <?php foreach ($beds_in_room as $bed):
                 $st_class = getBedStatusClass($bed['TrangThai']);
                 $is_sel = ($bed['MaGiuong'] == $selected_id);
-                $bed_code = formatBedCode($selected_item['SoPhong'], $bed['SoGiuong']);
+                $bed_code = dmTenGiuongHienThi((int)$bed['MaGiuong'], $selected_item['SoPhong'], $bed['SoGiuong'], $mapMaHienThiGiuong);
             ?>
             <div class="bed-item <?php echo $is_sel ? 'selected' : ''; ?>" onclick="window.location.href='?type=giuong&id=<?php echo $bed['MaGiuong']; ?>'" style="cursor:pointer;">
               <div class="bed-item-head">
@@ -800,7 +918,7 @@ function dmRenderTruongSua(string $loai, array $it, bool $coBN, array $con, arra
     <div class="sb-item"><span class="sb-dot"></span> Sẵn sàng</div>
     <div class="sb-item">Đang chọn: <strong><?php
       if ($selected_item) {
-        if ($selected_type === 'giuong') echo h(formatBedCode($selected_item['SoPhong'], $selected_item['SoGiuong']));
+        if ($selected_type === 'giuong') echo h(dmTenGiuongHienThi((int)$selected_item['MaGiuong'], $selected_item['SoPhong'], $selected_item['SoGiuong'], $mapMaHienThiGiuong));
         elseif ($selected_type === 'phong') echo h($selected_item['TenPhong']);
         elseif ($selected_type === 'khoa') echo h($selected_item['TenKhoa']);
         else echo h($selected_item['TenTang']);
@@ -808,7 +926,7 @@ function dmRenderTruongSua(string $loai, array $it, bool $coBN, array $con, arra
     ?></strong></div>
     <div class="spacer"></div>
     <div class="sb-item">NV: <?php echo h($ho_ten_nv); ?></div>
-    <div class="sb-item"><?php echo date('d/m/Y H:i'); ?></div>
+    <div class="sb-item" id="realtime-clock"><?php echo date('d/m/Y H:i:s'); ?></div>
   </footer>
 </div>
 
@@ -840,6 +958,18 @@ function dmRenderTruongSua(string $loai, array $it, bool $coBN, array $con, arra
           <div class="form-group" id="row-code"><label>Mã <span class="req">*</span></label><input type="text" name="add-code" id="add-code" maxlength="10" placeholder="VD: 101, 102"></div>
           <div class="form-group" id="row-name"><label>Tên <span class="req">*</span></label><input type="text" name="add-name" id="add-name" maxlength="100" placeholder="VD: Phòng 101"></div>
         </div>
+
+        <div class="form-row" id="row-bed-dept-room" style="display:none;">
+          <div class="form-group">
+            <label>Thuộc Khoa <span class="req">*</span></label>
+            <select id="add-bed-khoa"></select>
+          </div>
+          <div class="form-group">
+            <label>Thuộc Phòng <span class="req">*</span></label>
+            <select name="add-bed-room" id="add-bed-room"></select>
+          </div>
+        </div>
+
         <div class="form-group" id="row-parent">
           <label>Thuộc <span id="add-parent-label">Khoa</span></label>
           <select name="add-parent" id="add-parent"></select>
@@ -875,7 +1005,7 @@ function dmRenderTruongSua(string $loai, array $it, bool $coBN, array $con, arra
         </div>
         <button type="button" class="modal-close" data-close><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
       </div>
-      <div class="modal-body"><?php dmRenderTruongSua($selected_type, $selected_item, $co_benh_nhan, $dem_con, $ds_phong_all); ?></div>
+      <div class="modal-body"><?php dmRenderTruongSua($selected_type, $selected_item, $co_benh_nhan, $dem_con, $ds_phong_all, $mapMaHienThiGiuong); ?></div>
       <div class="modal-footer">
         <button type="button" class="btn btn-secondary" data-close>Hủy bỏ</button>
         <button type="submit" class="btn btn-primary">Lưu thay đổi</button>
@@ -902,7 +1032,7 @@ function dmRenderTruongSua(string $loai, array $it, bool $coBN, array $con, arra
         <button type="button" class="modal-close" data-close><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
       </div>
       <div class="modal-body">
-        <div class="delete-warning"><p>Bạn chắc chắn muốn xóa <?php echo h(mb_strtolower(DM_LOAI[$selected_type], 'UTF-8')); ?> <strong><?php echo h(dmTenMuc($selected_type, $selected_item)); ?></strong>?</p></div>
+        <div class="delete-warning"><p>Bạn chắc chắn muốn xóa <?php echo h(mb_strtolower(DM_LOAI[$selected_type], 'UTF-8')); ?> <strong><?php echo h(dmTenMuc($selected_type, $selected_item, $mapMaHienThiGiuong)); ?></strong>?</p></div>
         <?php if ($ly_do_khong_xoa): ?>
           <div class="dm-block" id="dm-khong-xoa-duoc"><?php echo h($ly_do_khong_xoa); ?></div>
         <?php else: ?>
@@ -911,7 +1041,7 @@ function dmRenderTruongSua(string $loai, array $it, bool $coBN, array $con, arra
             <div class="delete-details-title">Các giường con sẽ bị xóa kèm:</div>
             <ul class="delete-children-list">
               <?php foreach ($beds_in_room as $bed): ?>
-                <li><span class="child-type">Giường</span> <?php echo h(formatBedCode($selected_item['SoPhong'], $bed['SoGiuong'])); ?></li>
+                <li><span class="child-type">Giường</span> <?php echo h(dmTenGiuongHienThi((int)$bed['MaGiuong'], $selected_item['SoPhong'], $bed['SoGiuong'], $mapMaHienThiGiuong)); ?></li>
               <?php endforeach; ?>
             </ul>
             <div class="delete-count">Tổng cộng: <strong><?php echo count($beds_in_room); ?> giường</strong></div>
@@ -957,18 +1087,63 @@ function dmRenderTruongSua(string $loai, array $it, bool $coBN, array $con, arra
     if (e.key === 'Escape') document.querySelectorAll('.modal-overlay.show').forEach(function (o) { o.classList.remove('show'); });
   });
 
-  // ---------- Hộp thoại Thêm mới ----------
   var NHAN = { tang: 'Tầng', khoa: 'Khoa', phong: 'Phòng', giuong: 'Giường' };
   var CHA = { khoa: 'Tầng', phong: 'Khoa', giuong: 'Phòng' };
-  var NGUON_CHA = { khoa: 'tang', phong: 'khoa', giuong: 'phong' };
+  var NGUON_CHA = { khoa: 'tang', phong: 'khoa' };
   var loaiHienTai = 'phong';
 
-  function capNhatSoGiuong() {
-    var sel = $('add-parent'), p = D.phong.filter(function (x) { return String(x.id) === sel.value; })[0];
+  function capNhatSoGiuongTuPhongId(phongId) {
+    var p = D.phong.filter(function (x) { return String(x.id) === String(phongId); })[0];
     $('add-bed-number').value = p ? p.tiep : 1;
   }
 
-  function capNhatLoai(type, maCha) {
+  function napDanhSachKhoaChoGiuong(khoaIdMacDinh) {
+    var selKhoa = $('add-bed-khoa');
+    selKhoa.innerHTML = '';
+    if (!D.khoa.length) {
+      var o0 = document.createElement('option');
+      o0.value = '';
+      o0.textContent = '— Chưa có khoa nào đang hoạt động —';
+      selKhoa.appendChild(o0);
+      return;
+    }
+    D.khoa.forEach(function (k) {
+      var o = document.createElement('option');
+      o.value = String(k.id);
+      o.textContent = k.ten;
+      selKhoa.appendChild(o);
+    });
+    if (khoaIdMacDinh && D.khoa.some(function (k) { return k.id === khoaIdMacDinh; })) {
+      selKhoa.value = String(khoaIdMacDinh);
+    }
+  }
+
+  function locPhongTheoKhoa(khoaId, phongIdMacDinh) {
+    var selPhong = $('add-bed-room');
+    selPhong.innerHTML = '';
+    var dsPhong = D.phong.filter(function (p) { return String(p.khoa_id) === String(khoaId); });
+    if (!dsPhong.length) {
+      var o0 = document.createElement('option');
+      o0.value = '';
+      o0.textContent = '— Khoa này chưa có phòng hoạt động —';
+      selPhong.appendChild(o0);
+      $('add-bed-number').value = 1;
+      return;
+    }
+    dsPhong.forEach(function (p) {
+      var o = document.createElement('option');
+      o.value = String(p.id);
+      o.textContent = p.ten;
+      selPhong.appendChild(o);
+    });
+    if (phongIdMacDinh && dsPhong.some(function (p) { return p.id === phongIdMacDinh; })) {
+      selPhong.value = String(phongIdMacDinh);
+    }
+    capNhatSoGiuongTuPhongId(selPhong.value);
+  }
+
+  function capNhatLoai(type, tuyChon) {
+    tuyChon = tuyChon || {};
     loaiHienTai = type;
     document.querySelectorAll('.type-opt').forEach(function (el) { el.classList.remove('active'); });
     var r = document.querySelector('.type-opt input[name="add-type"][value="' + type + '"]');
@@ -977,45 +1152,83 @@ function dmRenderTruongSua(string $loai, array $it, bool $coBN, array $con, arra
     $('add-parent-label').textContent = CHA[type] || '';
     $('add-name').placeholder = type === 'phong' ? 'VD: Phòng 101' : 'VD: ' + NHAN[type] + ' mới';
 
-    var sel = $('add-parent'); sel.innerHTML = '';
-    if (NGUON_CHA[type]) {
-      var ds = D[NGUON_CHA[type]];
-      if (!ds.length) {
-        var o0 = document.createElement('option'); o0.value = ''; o0.textContent = '— Chưa có ' + CHA[type].toLowerCase() + ' nào đang hoạt động —'; sel.appendChild(o0);
-      }
-      ds.forEach(function (it) { var o = document.createElement('option'); o.value = it.id; o.textContent = it.ten; sel.appendChild(o); });
-      if (maCha && ds.some(function (it) { return it.id === maCha; })) sel.value = String(maCha);
-    }
-    $('row-parent').style.display = type === 'tang' ? 'none' : '';
-    $('row-code-name').style.display = type === 'giuong' ? 'none' : '';
+    var isBed = (type === 'giuong');
+    $('row-bed-dept-room').style.display = isBed ? '' : 'none';
+    $('row-parent').style.display = (type === 'tang' || isBed) ? 'none' : '';
+    $('row-code-name').style.display = isBed ? 'none' : '';
     $('row-code').style.display = type === 'phong' ? '' : 'none';
-    $('row-name').style.display = type === 'giuong' ? 'none' : '';
-    $('row-bed-fields').style.display = type === 'giuong' ? '' : 'none';
-    $('add-name').required = type !== 'giuong';
+    $('row-name').style.display = isBed ? 'none' : '';
+    $('row-bed-fields').style.display = isBed ? '' : 'none';
+
+    $('add-name').required = !isBed;
     $('add-code').required = type === 'phong';
-    $('add-parent').required = type !== 'tang';
-    if (type === 'giuong') capNhatSoGiuong();
+    $('add-parent').required = (type !== 'tang' && !isBed);
+    $('add-bed-khoa').required = isBed;
+    $('add-bed-room').required = isBed;
+
+    if (isBed) {
+      var phongGoiY = tuyChon.phong || 0;
+      var khoaGoiY = tuyChon.khoa || 0;
+      if (phongGoiY && !khoaGoiY) {
+        var pFound = D.phong.filter(function (x) { return x.id === phongGoiY; })[0];
+        if (pFound) khoaGoiY = pFound.khoa_id;
+      }
+      napDanhSachKhoaChoGiuong(khoaGoiY);
+      locPhongTheoKhoa($('add-bed-khoa').value, phongGoiY);
+    } else {
+      var sel = $('add-parent'); sel.innerHTML = '';
+      if (NGUON_CHA[type]) {
+        var ds = D[NGUON_CHA[type]];
+        if (!ds.length) {
+          var o0 = document.createElement('option'); o0.value = ''; o0.textContent = '— Chưa có ' + CHA[type].toLowerCase() + ' nào đang hoạt động —'; sel.appendChild(o0);
+        }
+        ds.forEach(function (it) { var o = document.createElement('option'); o.value = it.id; o.textContent = it.ten; sel.appendChild(o); });
+        var maCha = tuyChon.cha || 0;
+        if (maCha && ds.some(function (it) { return it.id === maCha; })) sel.value = String(maCha);
+      }
+    }
   }
 
   if (bA) {
     bA.addEventListener('click', function () {
       $('form-add').reset();
-      capNhatLoai(D.macDinh.loai, D.macDinh.cha);
+      capNhatLoai(D.macDinh.loai, {
+        cha: D.macDinh.cha,
+        khoa: D.macDinh.khoa,
+        phong: D.macDinh.phong
+      });
       overlay('modal-add');
     });
     document.querySelectorAll('.type-opt input[name="add-type"]').forEach(function (radio) {
-      radio.addEventListener('change', function () { capNhatLoai(this.value, 0); });
+      radio.addEventListener('change', function () {
+        capNhatLoai(this.value, { khoa: D.macDinh.khoa, phong: D.macDinh.phong });
+      });
     });
-    $('add-parent').addEventListener('change', function () { if (loaiHienTai === 'giuong') capNhatSoGiuong(); });
+    $('add-bed-khoa').addEventListener('change', function () {
+      locPhongTheoKhoa(this.value, 0);
+    });
+    $('add-bed-room').addEventListener('change', function () {
+      capNhatSoGiuongTuPhongId(this.value);
+    });
     $('form-add').addEventListener('submit', function (e) {
-      if (loaiHienTai !== 'tang' && !$('add-parent').value) {
+      if (loaiHienTai === 'giuong') {
+        if (!$('add-bed-khoa').value) {
+          e.preventDefault();
+          alert('Chưa có khoa đang hoạt động để chọn.');
+          return;
+        }
+        if (!$('add-bed-room').value) {
+          e.preventDefault();
+          alert('Khoa đã chọn chưa có phòng hoạt động để thêm giường.');
+          return;
+        }
+      } else if (loaiHienTai !== 'tang' && !$('add-parent').value) {
         e.preventDefault();
         alert('Chưa chọn ' + CHA[loaiHienTai].toLowerCase() + '. Hãy tạo ' + CHA[loaiHienTai].toLowerCase() + ' đang hoạt động trước.');
       }
     });
   }
 
-  // Cập nhật Khoa/Tầng khi thay đổi Phòng trong form Sửa
   document.querySelectorAll('.edit-room-select').forEach(function(sel) {
     sel.addEventListener('change', function() {
       var opt = this.options[this.selectedIndex];
@@ -1027,7 +1240,6 @@ function dmRenderTruongSua(string $loai, array $it, bool $coBN, array $con, arra
     });
   });
 
-  // Ô chọn trạng thái
   document.querySelectorAll('.status-opt input').forEach(function (r) {
     r.addEventListener('change', function () {
       var nhom = this.closest('.status-selector');
@@ -1043,41 +1255,40 @@ function dmRenderTruongSua(string $loai, array $it, bool $coBN, array $con, arra
   document.querySelectorAll('.detail-form input, .detail-form select, .detail-form textarea').forEach(function (el) { el.disabled = true; });
   <?php endif; ?>
 
-  /* ============================================================
-     CÂY PHÂN CẤP: XỔ RA / THU LẠI
-     - Click bất kỳ đâu trên dòng Tầng/Khoa/Phòng → toggle đóng/mở
-     - Click icon "→" (Xem chi tiết) → điều hướng xem chi tiết
-     - Click dòng Giường → điều hướng tới chi tiết giường
-     ============================================================ */
   document.querySelectorAll('.node-row').forEach(function (row) {
     row.addEventListener('click', function (e) {
-      // 1. Dòng Giường: điều hướng tới chi tiết giường
       if (this.classList.contains('bed')) {
         var href = this.getAttribute('data-href');
         if (href) window.location.href = href;
         return;
       }
 
-      // 2. Click vào icon "chi tiết" (→): điều hướng xem chi tiết
       var detailLink = null;
+      var caretEl = null;
       var el = e.target;
       while (el && el !== this) {
         if (el.classList && el.classList.contains('node-detail')) { detailLink = el; break; }
+        if (el.classList && el.classList.contains('node-caret')) { caretEl = el; break; }
         el = el.parentNode;
       }
       if (detailLink) {
-        var href = detailLink.getAttribute('href');
-        if (href) window.location.href = href;
+        var dHref = detailLink.getAttribute('href');
+        if (dHref) window.location.href = dHref;
+        return;
+      }
+      if (caretEl) {
+        var tnode = this.closest('.tree-node');
+        if (tnode) tnode.classList.toggle('open');
         return;
       }
 
-      // 3. Click vào vùng khác (tên, mũi tên, khoảng trống): toggle đóng/mở
-      var tnode = this.closest('.tree-node');
-      if (tnode) tnode.classList.toggle('open');
+      var rowLink = this.querySelector('.node-detail');
+      if (rowLink && rowLink.getAttribute('href')) {
+        window.location.href = rowLink.getAttribute('href');
+      }
     });
   });
 
-  // Nút "Mở / Đóng tất cả"
   var tgAll = document.querySelector('.tree-toggle-all');
   if (tgAll) {
     tgAll.addEventListener('click', function () {
@@ -1087,9 +1298,6 @@ function dmRenderTruongSua(string $loai, array $it, bool $coBN, array $con, arra
     });
   }
 
-  /* ============================================================
-     TÌM KIẾM: Tự động mở nhánh chứa kết quả
-     ============================================================ */
   function boDau(s) { return (s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd'); }
   function layTen(row) { var n = row.querySelector('.node-name'); return n ? boDau(n.textContent) : ''; }
   function layCon(node) {
@@ -1119,6 +1327,23 @@ function dmRenderTruongSua(string $loai, array $it, bool $coBN, array $con, arra
       var kw = boDau(this.value.trim());
       document.querySelectorAll('.hier-tree > .tree-node').forEach(function (n) { loc(n, kw, false); });
     });
+  }
+
+  var clockEl = $('realtime-clock');
+  if (clockEl) {
+    function pad2(n) { return String(n).padStart(2, '0'); }
+    function updateClock() {
+      var now = new Date();
+      clockEl.textContent =
+        pad2(now.getDate()) + '/' +
+        pad2(now.getMonth() + 1) + '/' +
+        now.getFullYear() + ' ' +
+        pad2(now.getHours()) + ':' +
+        pad2(now.getMinutes()) + ':' +
+        pad2(now.getSeconds());
+    }
+    updateClock();
+    setInterval(updateClock, 1000);
   }
 })();
 </script>

@@ -262,25 +262,6 @@
 }
 
 /* ============================================================
-   NÚT ICON TRONG BẢNG
-   ============================================================ */
-.icon-btn {
-  border: 0;
-  background: transparent;
-  width: 30px; height: 30px;
-  display: grid; place-items: center;
-  border-radius: 5px;
-  cursor: pointer;
-  color: #8a8886;
-  transition: background .12s, color .12s;
-}
-.icon-btn:hover {
-  background: #e1effa;
-  color: #0067c0;
-}
-.icon-btn svg { width: 16px; height: 16px; }
-
-/* ============================================================
    PAGINATION
    ============================================================ */
 .pagination {
@@ -325,16 +306,23 @@
 }
 
 /* ============================================================
-   LEGEND SWATCHES
+   CÁC CLASS ĐƯỢC CHUYỂN TỪ INLINE STYLE TRONG PHP
    ============================================================ */
-.legend-item .swatch {
-  width: 12px; height: 12px;
-  border-radius: 3px;
-  flex-shrink: 0;
-}
-.sw-current  { background: #107c10; }
-.sw-finished { background: #8a8886; }
-.sw-transfer { background: #f2a900; }
+.tree-list { margin-top: 8px; }
+.tree-link { text-decoration: none; color: inherit; display: flex; justify-content: space-between; }
+.tree-item-empty { font-style: italic; }
+.tree-item-empty.danger { color: #a8231a; }
+.tree-item-empty.muted { color: #999; }
+.table-empty-cell { text-align: center; padding: 20px; }
+
+/* Column widths cho Data Table */
+.col-cb { width: 44px; }
+.col-bed-code { width: 110px; }
+.col-dept { width: 140px; }
+.col-date-in { width: 120px; }
+.col-date-out { width: 120px; }
+.col-duration { width: 110px; }
+.col-status { width: 130px; }
 
 /* ============================================================
    RESPONSIVE

@@ -17,6 +17,8 @@ $vai_tro_nv = $_SESSION['vai_tro'] ?? 'Nhân viên';
 // Không cho phép chọn "Tôi là ai" — mặc định lấy nhân viên của tài khoản đang đăng nhập.
 $current_ma_nv = 0;
 $current_nv_info = null;
+$current_ma_khoa = 0;
+$ten_khoa_hien_tai = '';
 
 // Bước 1: Ưu tiên lấy từ session nếu đã có
 if (!empty($_SESSION['ma_nhan_vien'])) {
@@ -26,7 +28,6 @@ if (!empty($_SESSION['ma_nhan_vien'])) {
 // Bước 2: Nếu chưa có, truy vấn từ bảng tai_khoan (giả định có cột MaNhanVien)
 if ($current_ma_nv <= 0 && !empty($_SESSION['user_id'])) {
     try {
-        // Thử tìm theo MaNhanVien trong tai_khoan
         $st = $pdo->prepare("SELECT MaNhanVien FROM tai_khoan WHERE MaTaiKhoan = ?");
         $st->execute([$_SESSION['user_id']]);
         $kq = $st->fetchColumn();
@@ -35,7 +36,6 @@ if ($current_ma_nv <= 0 && !empty($_SESSION['user_id'])) {
             $_SESSION['ma_nhan_vien'] = $current_ma_nv;
         }
     } catch (PDOException $e) {
-        // Cột MaNhanVien có thể không tồn tại → thử cách khác
         error_log('[dangKyCaTruc] Không lấy được MaNhanVien từ tai_khoan: ' . $e->getMessage());
     }
 }
@@ -80,6 +80,47 @@ function getRoleInfo($chuc_danh) {
     return ['text' => $chuc_danh ?: 'Khác', 'prefix' => 'NV. ', 'avatar' => 'avatar-khac'];
 }
 
+// ==================== TÍNH TUẦN ĐANG XEM ====================
+$today = new DateTime('today');
+$selected_date_str = $_GET['week'] ?? $_POST['week'] ?? '';
+$base_date = clone $today;
+
+if (!empty($selected_date_str) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $selected_date_str)) {
+    $parsed = DateTime::createFromFormat('Y-m-d', $selected_date_str);
+    if ($parsed && $parsed->format('Y-m-d') === $selected_date_str) {
+        $base_date = $parsed;
+    }
+}
+
+// Đưa về Thứ 2 của tuần chứa $base_date (ISO day of week: 1 = Thứ 2 .. 7 = Chủ nhật)
+$days_from_monday = (int)$base_date->format('N') - 1;
+$week_start = clone $base_date;
+$week_start->modify("-{$days_from_monday} days");
+
+$week_end = clone $week_start;
+$week_end->modify('+6 days');
+
+$prev_week_start = clone $week_start;
+$prev_week_start->modify('-7 days');
+
+$next_week_start = clone $week_start;
+$next_week_start->modify('+7 days');
+
+$current_week_start = clone $today;
+$current_week_start->modify('-' . ((int)$today->format('N') - 1) . ' days');
+
+$start_date_str = $week_start->format('Y-m-d');
+$end_date_str = $week_end->format('Y-m-d');
+$prev_week_str = $prev_week_start->format('Y-m-d');
+$next_week_str = $next_week_start->format('Y-m-d');
+$current_week_str = $current_week_start->format('Y-m-d');
+$is_current_week = ($start_date_str === $current_week_str);
+
+$week_number = $week_start->format('W');
+$year = $week_start->format('o');
+$display_week_range = $week_start->format('d/m') . ' – ' . $week_end->format('d/m/Y');
+$redirect_url = "dangKyCaTruc.php?week=" . urlencode($start_date_str);
+
 // ==================== XỬ LÝ ĐĂNG KÝ / HỦY CA TRỰC (POST) ====================
 $error_message = '';
 
@@ -100,27 +141,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $error_message = "Vui lòng chọn đầy đủ thông tin ca trực.";
         } else {
             try {
-                // 🔧 Kiểm tra giới hạn 5 ca/tuần cho chính nhân viên này
-                $st_check_limit = $pdo->prepare("
-                    SELECT COUNT(*) FROM dang_ky_ca_truc 
-                    WHERE MaNhanVien = ? AND YEARWEEK(NgayTruc, 1) = YEARWEEK(?, 1)
-                ");
-                $st_check_limit->execute([$ma_nv, $ngay_truc]);
-                $so_ca_hien_tai = (int)$st_check_limit->fetchColumn();
-
                 // Kiểm tra đã đăng ký ca này chưa
                 $st_check = $pdo->prepare("SELECT COUNT(*) FROM dang_ky_ca_truc WHERE MaNhanVien = ? AND NgayTruc = ? AND CaTruc = ?");
                 $st_check->execute([$ma_nv, $ngay_truc, $ca_truc]);
                 
                 if ($st_check->fetchColumn() > 0) {
                     $error_message = "Bạn đã đăng ký ca này rồi.";
-                } elseif ($so_ca_hien_tai >= 5) {
-                    $error_message = "Bạn đã đăng ký đủ 5 ca trong tuần này. Không thể đăng ký thêm.";
                 } else {
                     $st = $pdo->prepare("INSERT INTO dang_ky_ca_truc (MaNhanVien, NgayTruc, CaTruc) VALUES (?, ?, ?)");
                     $st->execute([$ma_nv, $ngay_truc, $ca_truc]);
                     $_SESSION['flash_message'] = "Đăng ký ca trực thành công!";
-                    header("Location: dangKyCaTruc.php");
+                    header("Location: " . $redirect_url);
                     exit;
                 }
             } catch (PDOException $e) {
@@ -137,7 +168,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $st = $pdo->prepare("DELETE FROM dang_ky_ca_truc WHERE MaNhanVien = ? AND NgayTruc = ? AND CaTruc = ?");
             $st->execute([$ma_nv, $ngay_truc, $ca_truc]);
             $_SESSION['flash_message'] = "Đã hủy đăng ký ca trực.";
-            header("Location: dangKyCaTruc.php");
+            header("Location: " . $redirect_url);
             exit;
         } catch (PDOException $e) {
             $error_message = "Lỗi khi hủy: " . $e->getMessage();
@@ -148,55 +179,66 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 $flash_message = $_SESSION['flash_message'] ?? '';
 unset($_SESSION['flash_message']);
 
-// ==================== TÍNH TUẦN HIỆN TẠI ====================
-$today = new DateTime();
-$week_start = clone $today;
-$week_start->modify('monday this week');
-$week_end = clone $week_start;
-$week_end->modify('sunday this week');
-
-$start_date_str = $week_start->format('Y-m-d');
-$end_date_str = $week_end->format('Y-m-d');
-$week_number = $week_start->format('W');
-$year = $week_start->format('Y');
-$display_week_range = $week_start->format('d/m') . ' – ' . $week_end->format('d/m/Y');
-
 // ==================== LẤY DỮ LIỆU ====================
 try {
-    // 1. Lấy thông tin nhân viên hiện tại
+    // 1. Lấy thông tin nhân viên hiện tại & xác định MaKhoa của tài khoản
     if ($current_ma_nv > 0) {
         $st = $pdo->prepare("SELECT MaNhanVien, HoTen, ChucDanh, MaKhoa FROM nhan_vien WHERE MaNhanVien = ? AND TrangThai = 'HOAT_DONG'");
         $st->execute([$current_ma_nv]);
         $current_nv_info = $st->fetch(PDO::FETCH_ASSOC);
         
-        // Nếu không tìm thấy (nhân viên đã nghỉ việc), reset
         if (!$current_nv_info) {
             $current_ma_nv = 0;
             unset($_SESSION['ma_nhan_vien']);
+        } else {
+            $current_ma_khoa = (int)$current_nv_info['MaKhoa'];
+            if ($current_ma_khoa > 0) {
+                $_SESSION['ma_khoa'] = $current_ma_khoa;
+            }
         }
     }
 
-    // 2. Khoa
-    $ds_khoa = $pdo->query("SELECT MaKhoa, TenKhoa FROM khoa WHERE TrangThai = 'HOAT_DONG'")->fetchAll(PDO::FETCH_ASSOC);
-
-    // 3. Đếm nhân viên theo chức danh
-    $ds_chuc_danh_raw = $pdo->query("SELECT ChucDanh, COUNT(*) AS SoLuong FROM nhan_vien WHERE TrangThai = 'HOAT_DONG' GROUP BY ChucDanh")->fetchAll(PDO::FETCH_ASSOC);
-    $ds_chuc_danh = [];
-    $tong_nv = 0;
-    foreach ($ds_chuc_danh_raw as $vt) {
-        $ds_chuc_danh[$vt['ChucDanh']] = $vt['SoLuong'];
-        $tong_nv += $vt['SoLuong'];
+    // Fallback nếu chưa lấy được MaKhoa từ nhan_vien nhưng có trong session
+    if ($current_ma_khoa <= 0 && !empty($_SESSION['ma_khoa'])) {
+        $current_ma_khoa = (int)$_SESSION['ma_khoa'];
+    } elseif ($current_ma_khoa <= 0 && !empty($_SESSION['MaKhoa'])) {
+        $current_ma_khoa = (int)$_SESSION['MaKhoa'];
     }
 
-    // 4. Lịch trực trong tuần
-    $sql_lich_truc = "SELECT lt.NgayTruc, lt.CaTruc, nv.HoTen, nv.ChucDanh, nv.MaNhanVien
-                      FROM dang_ky_ca_truc lt
-                      JOIN nhan_vien nv ON lt.MaNhanVien = nv.MaNhanVien
-                      WHERE lt.NgayTruc BETWEEN ? AND ?
-                      ORDER BY lt.NgayTruc, FIELD(lt.CaTruc, 'SANG', 'CHIEU', 'DEM')";
-    $stmt = $pdo->prepare($sql_lich_truc);
-    $stmt->execute([$start_date_str, $end_date_str]);
-    $ds_lich_truc = $stmt->fetchAll(PDO::FETCH_ASSOC);
+    // 2. Khoa (chỉ lấy đúng khoa của tài khoản đang đăng nhập)
+    $ds_khoa = [];
+    if ($current_ma_khoa > 0) {
+        $st_khoa = $pdo->prepare("SELECT MaKhoa, TenKhoa FROM khoa WHERE TrangThai = 'HOAT_DONG' AND MaKhoa = ?");
+        $st_khoa->execute([$current_ma_khoa]);
+        $ds_khoa = $st_khoa->fetchAll(PDO::FETCH_ASSOC);
+        $ten_khoa_hien_tai = !empty($ds_khoa) ? $ds_khoa[0]['TenKhoa'] : ('Khoa #' . $current_ma_khoa);
+    }
+
+    // 3. Đếm nhân viên theo chức danh (chỉ tính trong khoa của tài khoản đăng nhập)
+    $ds_chuc_danh = [];
+    $tong_nv = 0;
+    if ($current_ma_khoa > 0) {
+        $st_cd = $pdo->prepare("SELECT ChucDanh, COUNT(*) AS SoLuong FROM nhan_vien WHERE TrangThai = 'HOAT_DONG' AND MaKhoa = ? GROUP BY ChucDanh");
+        $st_cd->execute([$current_ma_khoa]);
+        $ds_chuc_danh_raw = $st_cd->fetchAll(PDO::FETCH_ASSOC);
+        foreach ($ds_chuc_danh_raw as $vt) {
+            $ds_chuc_danh[$vt['ChucDanh']] = (int)$vt['SoLuong'];
+            $tong_nv += (int)$vt['SoLuong'];
+        }
+    }
+
+    // 4. Lịch trực trong tuần (chỉ lấy lịch trực của khoa đang đăng nhập)
+    $ds_lich_truc = [];
+    if ($current_ma_khoa > 0) {
+        $sql_lich_truc = "SELECT lt.NgayTruc, lt.CaTruc, nv.HoTen, nv.ChucDanh, nv.MaNhanVien
+                          FROM dang_ky_ca_truc lt
+                          JOIN nhan_vien nv ON lt.MaNhanVien = nv.MaNhanVien
+                          WHERE lt.NgayTruc BETWEEN ? AND ? AND nv.MaKhoa = ?
+                          ORDER BY lt.NgayTruc, FIELD(lt.CaTruc, 'SANG', 'CHIEU', 'DEM')";
+        $stmt = $pdo->prepare($sql_lich_truc);
+        $stmt->execute([$start_date_str, $end_date_str, $current_ma_khoa]);
+        $ds_lich_truc = $stmt->fetchAll(PDO::FETCH_ASSOC);
+    }
 
     // 5. Tổ chức dữ liệu
     $schedule = [];
@@ -217,7 +259,7 @@ try {
         }
     }
     $so_nhan_vien_tham_gia = count($ds_ma_nv_tham_gia);
-    $con_lai = 5 - $so_ca_cua_ban;
+    $tong_luot_dang_ky_tuan = count($ds_lich_truc);
 
 } catch (PDOException $e) {
     die("Lỗi truy vấn CSDL: " . $e->getMessage());
@@ -231,14 +273,79 @@ try {
 <title>Đăng ký ca trực — Hệ thống Quản lý Giường bệnh</title>
 <link rel="stylesheet" href="../css/hethong.css">
 <link rel="stylesheet" href="../css/menu.css">
-<link rel="stylesheet" href="../css/dangKyCaTruc.css">
+<link rel="stylesheet" href="../css/dangKyCaTruc.css?v=<?php echo time(); ?>">
 <script src="../js/menu-loader.js" defer></script>
 <style>
   .avatar-ld { background: linear-gradient(135deg, #d97706, #f59e0b); }
   .avatar-hl { background: linear-gradient(135deg, #6b7280, #9ca3af); }
   .avatar-khac { background: linear-gradient(135deg, #4b5563, #6b7280); }
 
-  /* Banner hiển thị nhân viên hiện tại (thay cho dropdown "Bạn là ai?") */
+  /* Popover chọn ngày cho nút ngày tháng */
+  .date-picker-wrap { position: relative; display: inline-flex; align-items: center; }
+  .date-pill { cursor: pointer; }
+  .date-popover {
+    display: none;
+    position: absolute;
+    top: calc(100% + 8px);
+    right: 0;
+    z-index: 40;
+    width: 268px;
+    padding: 14px;
+    background: #fff;
+    border: 1px solid #d1d5db;
+    border-radius: 10px;
+    box-shadow: 0 12px 30px rgba(15, 23, 42, 0.16);
+  }
+  .date-popover.open { display: block; }
+  .date-popover label {
+    display: block;
+    font-size: 12px;
+    font-weight: 600;
+    color: #374151;
+    margin-bottom: 6px;
+  }
+  .date-popover input[type="date"] {
+    width: 100%;
+    padding: 7px 10px;
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+    font-family: inherit;
+    font-size: 13px;
+    color: #111827;
+    margin-bottom: 10px;
+  }
+  .date-popover-actions {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+  }
+  .btn-today-week {
+    padding: 6px 10px;
+    background: #f0f7ff;
+    color: #005a9e;
+    border: 1px solid #bfdbfe;
+    border-radius: 6px;
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .btn-today-week:hover { background: #e0f0fe; }
+  .btn-go-week {
+    padding: 6px 12px;
+    background: #0078d4;
+    color: #fff;
+    border: 0;
+    border-radius: 6px;
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .btn-go-week:hover { background: #005a9e; }
+
+  /* Banner hiển thị nhân viên hiện tại */
   .who-am-i {
     margin: 12px 24px;
     padding: 14px 18px;
@@ -355,7 +462,7 @@ try {
       <div class="who-avatar <?php echo $r['avatar']; ?>"><?php echo $initials; ?></div>
       <div class="who-text">
         <div class="who-name"><?php echo $r['prefix'] . htmlspecialchars($current_nv_info['HoTen']); ?></div>
-        <div class="who-role"><?php echo $r['text']; ?></div>
+        <div class="who-role"><?php echo $r['text']; ?><?php echo $ten_khoa_hien_tai !== '' ? ' · ' . htmlspecialchars($ten_khoa_hien_tai) : ''; ?></div>
       </div>
       <div class="who-info">
         📌 Đây là tài khoản của bạn. Bạn chỉ có thể đăng ký ca trực cho chính mình.
@@ -386,14 +493,16 @@ try {
   <div class="content">
     <aside class="sidebar">
       <div class="sidebar-section">
-        <div class="side-title">Khoa</div>
+        <div class="side-title">Khoa của bạn</div>
         <ul class="tree">
-          <?php $first = true; foreach ($ds_khoa as $khoa): ?>
-            <li class="<?php echo $first ? 'active' : ''; ?>">
-              <span><?php echo htmlspecialchars($khoa['TenKhoa']); ?></span>
-              <span class="count"><?php echo rand(10, 30); ?></span>
+          <?php if (!empty($ds_khoa)): ?>
+            <li class="active">
+              <span><?php echo htmlspecialchars($ten_khoa_hien_tai); ?></span>
+              <span class="count"><?php echo $tong_nv; ?></span>
             </li>
-          <?php $first = false; endforeach; ?>
+          <?php else: ?>
+            <li><span>Chưa gán khoa</span></li>
+          <?php endif; ?>
         </ul>
       </div>
 
@@ -434,17 +543,27 @@ try {
       <div class="page-head">
         <div>
           <div class="page-title">Đăng ký ca trực</div>
-          <div class="page-subtitle">Tuần <?php echo $week_number; ?>/<?php echo $year; ?> · Ghi nhận lịch trực</div>
+          <div class="page-subtitle"><?php echo $ten_khoa_hien_tai !== '' ? htmlspecialchars($ten_khoa_hien_tai) . ' · ' : ''; ?>Tuần <?php echo $week_number; ?>/<?php echo $year; ?> · Ghi nhận lịch trực</div>
         </div>
         <div class="head-tools">
-          <button class="icon-action" id="btn-prev-week" title="Tuần trước">
+          <button type="button" class="icon-action" id="btn-prev-week" title="Tuần trước">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 18 9 12 15 6"/></svg>
           </button>
-          <button class="date-pill">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
-            <?php echo $display_week_range; ?>
-          </button>
-          <button class="icon-action" id="btn-next-week" title="Tuần sau">
+          <div class="date-picker-wrap">
+            <button type="button" class="date-pill" id="btn-date-pill" title="Chọn ngày hoặc chuyển tuần">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+              <?php echo $display_week_range; ?>
+            </button>
+            <div class="date-popover" id="datePopover">
+              <label for="weekDatePicker">Chọn một ngày để mở tuần tương ứng:</label>
+              <input type="date" id="weekDatePicker" value="<?php echo htmlspecialchars($start_date_str); ?>">
+              <div class="date-popover-actions">
+                <button type="button" class="btn-today-week" id="btnCurrentWeek" <?php echo $is_current_week ? 'disabled style="opacity:.6;cursor:default;"' : ''; ?>>Tuần này</button>
+                <button type="button" class="btn-go-week" id="btnGoWeek">Xem tuần</button>
+              </div>
+            </div>
+          </div>
+          <button type="button" class="icon-action" id="btn-next-week" title="Tuần sau">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
           </button>
         </div>
@@ -453,7 +572,7 @@ try {
       <div class="notice-banner">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
         <div class="notice-content">
-          Đăng ký ca trực để <strong>ghi nhận ngày bạn sẽ trực</strong>. Mỗi ca có thể có nhiều người cùng trực. Bạn có thể đăng ký tối đa <strong>5 ca/tuần</strong>.
+          Đăng ký ca trực để <strong>ghi nhận ngày bạn sẽ trực</strong>. Mỗi ca có thể có nhiều người cùng trực.
         </div>
       </div>
 
@@ -485,9 +604,9 @@ try {
         <div class="stat remaining">
           <div class="stat-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg></div>
           <div class="stat-content">
-            <div class="lbl">Còn được đăng ký</div>
-            <div class="val"><?php echo $con_lai; ?></div>
-            <div class="sub">Tối đa 5 ca/tuần</div>
+            <div class="lbl">Tổng lượt đăng ký</div>
+            <div class="val"><?php echo $tong_luot_dang_ky_tuan; ?></div>
+            <div class="sub">Trong tuần này</div>
           </div>
         </div>
       </div>
@@ -528,7 +647,6 @@ try {
               $is_weekend = ($i >= 5);
               $staff_list = $schedule[$current_date][$shift_key] ?? [];
 
-              // 🔧 Kiểm tra xem user hiện tại đã đăng ký ca này chưa
               $da_dang_ky_chua = false;
               foreach ($staff_list as $st) {
                   if ($st['MaNhanVien'] == $current_ma_nv) { $da_dang_ky_chua = true; break; }
@@ -561,7 +679,6 @@ try {
                   <?php endforeach; ?>
                 </div>
                 <?php if ($da_dang_ky_chua): ?>
-                  <!-- 🔧 Nút HỦY (màu đỏ) khi user đã đăng ký ca này -->
                   <button class="cell-add-btn cell-cancel-btn btn-cancel-reg"
                           data-ngay="<?php echo $current_date; ?>"
                           data-ca="<?php echo $shift_key; ?>"
@@ -670,7 +787,6 @@ try {
           </div>
           <div class="info-body">
             <div class="alert-item info"><strong>Chỉ đăng ký cho chính mình:</strong> Bạn chỉ có thể đăng ký ca trực cho tài khoản đang đăng nhập.</div>
-            <div class="alert-item warning"><strong>Giới hạn ca trực:</strong> Mỗi nhân viên tối đa <strong>5 ca/tuần</strong>. Hiện bạn đã đăng ký <?php echo $so_ca_cua_ban; ?> ca.</div>
             <div class="alert-item success"><strong>Nhiều người/ca:</strong> Mỗi ca có thể có nhiều nhân viên cùng trực.</div>
           </div>
         </div>
@@ -680,17 +796,18 @@ try {
 
   <footer class="statusbar">
     <div class="sb-item"><span class="sb-dot"></span> Sẵn sàng</div>
-    <div class="sb-item">Tuần: <strong><?php echo $week_number; ?>/<?php echo $year; ?></strong> · Ca có người trực: <strong><?php echo $so_ca_co_nguoi; ?>/21</strong> · Bạn đã đăng ký: <strong><?php echo $so_ca_cua_ban; ?></strong></div>
+    <div class="sb-item"><?php echo $ten_khoa_hien_tai !== '' ? 'Khoa: <strong>' . htmlspecialchars($ten_khoa_hien_tai) . '</strong> · ' : ''; ?>Tuần: <strong><?php echo $week_number; ?>/<?php echo $year; ?></strong> · Ca có người trực: <strong><?php echo $so_ca_co_nguoi; ?>/21</strong> · Bạn đã đăng ký: <strong><?php echo $so_ca_cua_ban; ?></strong></div>
     <div class="spacer"></div>
     <div class="sb-item">NV: <?php echo htmlspecialchars($ho_ten_nv); ?> — <?php echo htmlspecialchars($vai_tro_nv); ?></div>
-    <div class="sb-item"><?php echo date('d/m/Y H:i'); ?></div>
+    <div class="sb-item" id="realtime-clock"><?php echo date('d/m/Y H:i:s'); ?></div>
   </footer>
 </div>
 
 <!-- MODAL XÁC NHẬN ĐĂNG KÝ -->
 <dialog id="confirmModal" class="confirm-modal">
-  <form method="POST" class="confirm-inner" id="confirmForm">
+  <form method="POST" action="<?php echo htmlspecialchars($redirect_url); ?>" class="confirm-inner" id="confirmForm">
     <input type="hidden" name="btn_dang_ky" value="1">
+    <input type="hidden" name="week" value="<?php echo htmlspecialchars($start_date_str); ?>">
     <input type="hidden" name="ngay_truc" id="cf-ngay" value="">
     <input type="hidden" name="ca_truc" id="cf-ca" value="">
 
@@ -715,8 +832,9 @@ try {
 
 <!-- MODAL XÁC NHẬN HỦY -->
 <dialog id="cancelModal" class="confirm-modal">
-  <form method="POST" class="confirm-inner" id="cancelForm">
+  <form method="POST" action="<?php echo htmlspecialchars($redirect_url); ?>" class="confirm-inner" id="cancelForm">
     <input type="hidden" name="btn_huy_dang_ky" value="1">
+    <input type="hidden" name="week" value="<?php echo htmlspecialchars($start_date_str); ?>">
     <input type="hidden" name="ngay_truc" id="cx-ngay" value="">
     <input type="hidden" name="ca_truc" id="cx-ca" value="">
 
@@ -744,6 +862,9 @@ try {
   var TEN_CA = { SANG: 'Ca Sáng', CHIEU: 'Ca Chiều', DEM: 'Ca Đêm' };
   var CURRENT_MA_NV = <?php echo (int)$current_ma_nv; ?>;
   var CURRENT_NAME = <?php echo json_encode($current_nv_info ? (getRoleInfo($current_nv_info['ChucDanh'])['prefix'] . $current_nv_info['HoTen']) : ''); ?>;
+  var PREV_WEEK_URL = 'dangKyCaTruc.php?week=' + <?php echo json_encode($prev_week_str); ?>;
+  var NEXT_WEEK_URL = 'dangKyCaTruc.php?week=' + <?php echo json_encode($next_week_str); ?>;
+  var CURRENT_WEEK_URL = 'dangKyCaTruc.php?week=' + <?php echo json_encode($current_week_str); ?>;
 
   // ============ MODAL ĐĂNG KÝ ============
   var cfModal = document.getElementById('confirmModal');
@@ -813,13 +934,6 @@ try {
   });
 
   // ============ SIDEBAR CLICK ============
-  document.querySelectorAll('.tree:not(.role-tree) li').forEach(function (item) {
-    item.addEventListener('click', function () {
-      var parent = this.closest('.tree');
-      parent.querySelectorAll('li').forEach(function (i) { i.classList.remove('active'); });
-      this.classList.add('active');
-    });
-  });
   document.querySelectorAll('.role-tree li').forEach(function (item) {
     item.addEventListener('click', function () {
       document.querySelectorAll('.role-tree li').forEach(function (i) { i.classList.remove('active'); });
@@ -827,13 +941,79 @@ try {
     });
   });
 
-  // ============ ĐIỀU HƯỚNG TUẦN ============
+  // ============ ĐIỀU HƯỚNG TUẦN & NÚT NGÀY THÁNG ============
   document.getElementById('btn-prev-week').addEventListener('click', function () {
-    alert('Chức năng chuyển tuần sẽ được bổ sung sau.');
+    window.location.href = PREV_WEEK_URL;
   });
   document.getElementById('btn-next-week').addEventListener('click', function () {
-    alert('Chức năng chuyển tuần sẽ được bổ sung sau.');
+    window.location.href = NEXT_WEEK_URL;
   });
+
+  var datePillBtn = document.getElementById('btn-date-pill');
+  var datePopover = document.getElementById('datePopover');
+  var weekDatePicker = document.getElementById('weekDatePicker');
+  var btnGoWeek = document.getElementById('btnGoWeek');
+  var btnCurrentWeek = document.getElementById('btnCurrentWeek');
+
+  if (datePillBtn && datePopover) {
+    datePillBtn.addEventListener('click', function (e) {
+      e.stopPropagation();
+      var isOpen = datePopover.classList.toggle('open');
+      if (isOpen && weekDatePicker) {
+        weekDatePicker.focus();
+      }
+    });
+
+    datePopover.addEventListener('click', function (e) {
+      e.stopPropagation();
+    });
+
+    document.addEventListener('click', function () {
+      datePopover.classList.remove('open');
+    });
+
+    function navigateToDate(dateStr) {
+      if (!dateStr) return;
+      window.location.href = 'dangKyCaTruc.php?week=' + encodeURIComponent(dateStr);
+    }
+
+    if (btnGoWeek && weekDatePicker) {
+      btnGoWeek.addEventListener('click', function () {
+        navigateToDate(weekDatePicker.value);
+      });
+      weekDatePicker.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          navigateToDate(weekDatePicker.value);
+        }
+      });
+    }
+
+    if (btnCurrentWeek) {
+      btnCurrentWeek.addEventListener('click', function () {
+        if (this.disabled) return;
+        window.location.href = CURRENT_WEEK_URL;
+      });
+    }
+  }
+
+  // 🔧 ĐỒNG HỒ THỜI GIAN THỰC (#realtime-clock)
+  var clockEl = document.getElementById('realtime-clock');
+  if (clockEl) {
+    function pad2(n) { return String(n).padStart(2, '0'); }
+    function updateClock() {
+      var now = new Date();
+      clockEl.textContent =
+        pad2(now.getDate()) + '/' +
+        pad2(now.getMonth() + 1) + '/' +
+        now.getFullYear() + ' ' +
+        pad2(now.getHours()) + ':' +
+        pad2(now.getMinutes()) + ':' +
+        pad2(now.getSeconds());
+    }
+    updateClock();
+    setInterval(updateClock, 1000);
+  }
 })();
 </script>
 

@@ -720,7 +720,7 @@ $menu_file = __DIR__ . '/menu.php';
           <ol>
             <li>Chọn bệnh nhân nội trú ở khung bên trái.</li>
             <li>Chọn chế độ <em>Chuyển giường nội khoa</em> hoặc <em>Chuyển khoa / Chuyển buồng</em>.</li>
-            <li>Chọn <strong>Khoa đích → Buồng đích → Giường trống</strong>.</li>
+            <li>Chọn <strong>Khoa đích</strong>.</li>
             <li>Điền <strong>Lý do chuyển</strong>, <strong>Ghi chú</strong>, chọn <strong>Thời gian chuyển</strong>.</li>
             <li>Kiểm tra cảnh báo ở khung cuối → Nhấn <strong>Xác nhận chuyển giường</strong>.</li>
           </ol>
@@ -728,7 +728,7 @@ $menu_file = __DIR__ . '/menu.php';
           <p><strong>Hệ thống sẽ tự động:</strong></p>
           <ul>
             <li>Đóng bản ghi phân giường cũ → chuyển giường cũ sang trạng thái <em>Vệ sinh</em>.</li>
-            <li>Tạo bản ghi phân giường mới cho giường đích → giường đích chuyển sang <em>Đang điều trị</em>.</li>
+            <li>Tạo bản ghi phân giường mới danh sách bệnh nhân chờ giường.</li>
             <li>Nếu chuyển khoa: cập nhật lại <strong>khoa điều trị</strong> của bệnh nhân trong hồ sơ tiếp nhận.</li>
             <li>Ghi nhật ký truy cập.</li>
           </ul>
@@ -807,7 +807,7 @@ $menu_file = __DIR__ . '/menu.php';
             </tr>
             <tr>
               <td><strong>Đăng ký ca trực</strong></td>
-              <td>Nhân viên tự đăng ký ca trực cho chính mình (tối đa 5 ca/tuần).</td>
+              <td>Nhân viên tự đăng ký ca trực cho chính mình.</td>
             </tr>
             <tr>
               <td><strong>Xem lịch trực khoa</strong></td>
@@ -826,7 +826,7 @@ $menu_file = __DIR__ . '/menu.php';
 
           <div class="callout warning">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-            <div><strong>Giới hạn:</strong> Mỗi nhân viên chỉ đăng ký tối đa <strong>5 ca/tuần</strong>. Hệ thống sẽ cảnh báo nếu bạn vượt quá hoặc đăng ký trùng ca.</div>
+            <div><strong>Không giới hạn số lần đăng ký ca trực.</strong></div>
           </div>
         </div>
       </details>
@@ -1020,7 +1020,8 @@ $menu_file = __DIR__ . '/menu.php';
     <div class="sb-item">Hướng dẫn sử dụng hệ thống · Phiên bản 2.4.1</div>
     <div class="spacer"></div>
     <div class="sb-item">NV: <?php echo htmlspecialchars($ho_ten_nv); ?> — <?php echo htmlspecialchars($vai_tro_nv); ?></div>
-    <div class="sb-item"><?php echo date('d/m/Y H:i'); ?></div>
+    <!-- 🔧 ĐÃ SỬA: Thêm id="realtime-clock" để đồng hồ chạy thời gian thực -->
+    <div class="sb-item" id="realtime-clock"><?php echo date('d/m/Y H:i:s'); ?></div>
   </footer>
 </div>
 
@@ -1073,6 +1074,26 @@ $menu_file = __DIR__ . '/menu.php';
   btnTop.addEventListener('click', function () {
     main.scrollTo({ top: 0, behavior: 'smooth' });
   });
+
+  /* ============================================================
+     4. ĐỒNG HỒ THỜI GIAN THỰC (#realtime-clock)
+     ============================================================ */
+  var clockEl = document.getElementById('realtime-clock');
+  if (clockEl) {
+    function pad2(n) { return String(n).padStart(2, '0'); }
+    function updateClock() {
+      var now = new Date();
+      clockEl.textContent =
+        pad2(now.getDate()) + '/' +
+        pad2(now.getMonth() + 1) + '/' +
+        now.getFullYear() + ' ' +
+        pad2(now.getHours()) + ':' +
+        pad2(now.getMinutes()) + ':' +
+        pad2(now.getSeconds());
+    }
+    updateClock();
+    setInterval(updateClock, 1000);
+  }
 })();
 </script>
 

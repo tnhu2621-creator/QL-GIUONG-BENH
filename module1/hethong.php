@@ -395,7 +395,8 @@ $vai_tro_nv = nhanVaiTro();
     <div class="sb-item">Chế độ quản trị viên</div>
     <div class="spacer"></div>
     <div class="sb-item">NV: <?php echo h($ho_ten_nv); ?> — <?php echo h($vai_tro_nv); ?></div>
-    <div class="sb-item"><?php echo date($mau_ngay . ' H:i'); ?></div>
+    <!-- 🔧 ĐÃ SỬA: Thêm id="realtime-clock" để đồng hồ chạy thời gian thực -->
+    <div class="sb-item" id="realtime-clock" data-date-format="<?php echo h($cfg['dinh_dang_ngay']); ?>"><?php echo date($mau_ngay . ' H:i:s'); ?></div>
   </footer>
 
 </div>
@@ -425,6 +426,41 @@ $vai_tro_nv = nhanVaiTro();
   document.getElementById('btn-phienban').addEventListener('click', function () { dlg.showModal(); });
   document.getElementById('btn-dong-phienban').addEventListener('click', function () { dlg.close(); });
   dlg.addEventListener('click', function (e) { if (e.target === dlg) dlg.close(); });
+})();
+
+// 🔧 ĐỒNG HỒ THỜI GIAN THỰC (#realtime-clock)
+(function () {
+  const clockEl = document.getElementById('realtime-clock');
+  if (!clockEl) return;
+
+  const dateFormat = clockEl.dataset.dateFormat || 'DD/MM/YYYY';
+
+  function pad2(n) {
+    return String(n).padStart(2, '0');
+  }
+
+  function formatDateByConfig(now, fmt) {
+    const day = pad2(now.getDate());
+    const month = pad2(now.getMonth() + 1);
+    const year = now.getFullYear();
+
+    if (fmt === 'MM/DD/YYYY') return `${month}/${day}/${year}`;
+    if (fmt === 'YYYY-MM-DD') return `${year}-${month}-${day}`;
+    return `${day}/${month}/${year}`;
+  }
+
+  function updateClock() {
+    const now = new Date();
+    const datePart = formatDateByConfig(now, dateFormat);
+    const hours = pad2(now.getHours());
+    const minutes = pad2(now.getMinutes());
+    const seconds = pad2(now.getSeconds());
+
+    clockEl.textContent = `${datePart} ${hours}:${minutes}:${seconds}`;
+  }
+
+  updateClock();
+  setInterval(updateClock, 1000);
 })();
 </script>
 

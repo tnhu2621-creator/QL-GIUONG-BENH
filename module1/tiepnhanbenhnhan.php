@@ -273,7 +273,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                         $pdo->prepare('UPDATE TIEP_NHAN_NOI_TRU SET MucDoUuTien = ?, NgayGioTiepNhan = COALESCE(?, NgayGioTiepNhan) WHERE MaTiepNhan = ?')
                             ->execute([$uuTien, $ngayVaoSql, $maTN]);
-                        corePhanGiuong($pdo, $maTN, $maGiuong, null, null, ['BacSiTiepNhan' => $bacSi, 'ChanDoanSoBo' => $chanDoan, 'GhiChu' => $ghiChu]);
+                        corePhanGiuong($pdo, $maTN, $maGiuong, null, null, [
+                            'BacSiTiepNhan' => $bacSi,
+                            'ChanDoanSoBo' => $chanDoan,
+                            'GhiChu' => $ghiChu,
+                            'NgayGioTiepNhan' => $ngayVaoSql,
+                        ]);
                         $ten = $pdo->prepare('SELECT bn.HoTen FROM TIEP_NHAN_NOI_TRU tn JOIN BENH_NHAN bn ON bn.MaBenhNhan = tn.MaBenhNhan WHERE tn.MaTiepNhan = ?');
                         $ten->execute([$maTN]);
                         return ['ten' => (string)$ten->fetchColumn(), 'giuong' => coreMaGiuongHienThi($g), 'khoa' => $g['TenKhoa']];
@@ -679,7 +684,7 @@ $tongGiuong = $tk['tong'] ?? 0;
           </button>
           <?php if ($is_admin): ?>
           <a class="icon-action" href="hethong.php" title="Cài đặt hệ thống">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06-.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
           </a>
           <?php endif; ?>
         </div>
@@ -774,6 +779,7 @@ $tongGiuong = $tk['tong'] ?? 0;
                    data-bac-si="<?php echo h($bn['BacSiTiepNhan']); ?>"
                    data-chan-doan="<?php echo h($bn['ChanDoanSoBo']); ?>"
                    data-ghi-chu="<?php echo h($bn['GhiChu']); ?>"
+                   data-ngay-vao="<?php echo h(date('Y-m-d\TH:i', strtotime($bn['NgayGioTiepNhan']))); ?>"
                    data-cao="<?php echo $cao ? 1 : 0; ?>"
                    data-search="<?php echo h($timKiem); ?>">
                 <div class="waiting-avatar"><?php echo h($initials); ?></div>
@@ -948,7 +954,8 @@ $tongGiuong = $tk['tong'] ?? 0;
     </div>
     <div class="spacer"></div>
     <div class="sb-item">NV: <?php echo h($ho_ten_nv); ?> — <?php echo h($vai_tro_nv); ?></div>
-    <div class="sb-item"><?php echo date('d/m/Y H:i'); ?></div>
+    <!-- 🔧 ĐÃ SỬA: Thêm id="realtime-clock" để đồng hồ chạy thời gian thực -->
+    <div class="sb-item" id="realtime-clock"><?php echo date('d/m/Y H:i:s'); ?></div>
   </footer>
 
 </div>
@@ -1237,6 +1244,9 @@ $tongGiuong = $tk['tong'] ?? 0;
     $('txt-chan-doan').value = g('chan-doan');
     $('txt-ghi-chu').value = g('ghi-chu');
     $('sel-uutien').value = g('uu-tien') || 'BINH_THUONG';
+    if ($('input-ngay-vao') && g('ngay-vao')) {
+      $('input-ngay-vao').value = g('ngay-vao');
+    }
     $('badge-ma-bn').textContent = g('ma-ho-so');
     $('warn-ten-bn').textContent = g('ho-ten');
     $('status-ten-bn').textContent = g('ho-ten');
@@ -1375,6 +1385,23 @@ $tongGiuong = $tk['tong'] ?? 0;
   }
   capNhatNut();
   if (CO_THONG_BAO_THANH_CONG) showToast(CO_THONG_BAO_THANH_CONG);
+
+  // 🔧 ĐỒNG HỒ THỜI GIAN THỰC (#realtime-clock)
+  var clockEl = $('realtime-clock');
+  if (clockEl) {
+    function updateClock() {
+      var now = new Date();
+      clockEl.textContent =
+        pad2(now.getDate()) + '/' +
+        pad2(now.getMonth() + 1) + '/' +
+        now.getFullYear() + ' ' +
+        pad2(now.getHours()) + ':' +
+        pad2(now.getMinutes()) + ':' +
+        pad2(now.getSeconds());
+    }
+    updateClock();
+    setInterval(updateClock, 1000);
+  }
 })();
 </script>
 

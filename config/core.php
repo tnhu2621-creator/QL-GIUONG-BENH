@@ -656,9 +656,21 @@ function coreLyDoKhongXoaDuoc(PDO $pdo, string $loai, int $id): ?string
     if ($n = coreDemGiuongCoBenhNhan($pdo, $loai, $id)) {
         return "Còn $n giường đang có bệnh nhân, hãy chuyển giường hoặc làm thủ tục xuất viện trước.";
     }
+    if ($loai === 'phong') {
+        $in = "'" . implode("','", CORE_LUOT_DANG_MO) . "'";
+        $st = $pdo->prepare(
+            "SELECT COUNT(*) FROM TIEP_NHAN_NOI_TRU tn
+             LEFT JOIN GIUONG g ON g.MaGiuong = tn.BenhNhanDangNoiTru
+             WHERE tn.TrangThai IN ($in) AND g.MaPhong = ?"
+        );
+        $st->execute([$id]);
+        if ((int)$st->fetchColumn() > 0) {
+            return 'Phòng đang có bệnh nhân điều trị hoặc chờ xuất viện, không thể xóa.';
+        }
+        return null;
+    }
     $cau = [
         'giuong' => ['SELECT COUNT(*) FROM PHAN_GIUONG WHERE MaGiuong = ?', 'Giường đã có lịch sử sử dụng.'],
-        'phong'  => ['SELECT COUNT(*) FROM PHAN_GIUONG pg JOIN GIUONG g ON g.MaGiuong = pg.MaGiuong WHERE g.MaPhong = ?', 'Phòng có giường đã có lịch sử sử dụng.'],
         'khoa'   => ['SELECT (SELECT COUNT(*) FROM TIEP_NHAN_NOI_TRU WHERE MaKhoa = ?) + (SELECT COUNT(*) FROM PHAN_GIUONG pg JOIN GIUONG g ON g.MaGiuong = pg.MaGiuong JOIN PHONG p ON p.MaPhong = g.MaPhong WHERE p.MaKhoa = ?)', 'Khoa đã có lượt tiếp nhận hoặc lịch sử giường.'],
         'tang'   => ['SELECT (SELECT COUNT(*) FROM TIEP_NHAN_NOI_TRU tn JOIN KHOA k ON k.MaKhoa = tn.MaKhoa WHERE k.MaTang = ?) + (SELECT COUNT(*) FROM PHAN_GIUONG pg JOIN GIUONG g ON g.MaGiuong = pg.MaGiuong JOIN PHONG p ON p.MaPhong = g.MaPhong WHERE p.MaTang = ?)', 'Tầng đã có lượt tiếp nhận hoặc lịch sử giường.'],
     ];

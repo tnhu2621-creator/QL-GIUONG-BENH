@@ -4,11 +4,38 @@
  * 🔧 Đọc tên + địa chỉ bệnh viện từ bảng CAU_HINH
  * 🔧 Sửa thứ tự load CSS: menu.css được load sau cùng để ghi đè
  * 🔧 CẬP NHẬT: Bỏ xuất viện, thêm ô Ghi chú duy nhất cho bệnh nhân (Thêm/Sửa/Xóa)
+ * 🔧 ĐỒNG BỘ: Hiển thị mã giường thay vì ID (MaGiuong) trên sơ đồ và bản in
+ * 🔧 CẬP NHẬT LỌC: Kết hợp lọc đồng thời hoặc độc lập giữa Từ khóa tìm kiếm và Trạng thái giường
  */
 require_once __DIR__ . '/../config/auth.php';
 yeuCauDangNhap();
 require_once __DIR__ . '/../config/database.php';
 require_once __DIR__ . '/../config/core.php';
+
+function formatBedCode($so_phong, $so_giuong): string {
+    return 'TTG' . trim((string)$so_phong) . trim((string)$so_giuong);
+}
+
+function qgLayMapMaHienThiGiuong(PDO $pdo): array {
+    $map = [];
+    try {
+        $st = $pdo->query("SELECT MaCauHinh, GiaTri FROM CAU_HINH WHERE MaCauHinh LIKE 'BED_DISPLAY_CODE_%'");
+        foreach ($st->fetchAll(PDO::FETCH_KEY_PAIR) as $key => $val) {
+            $id = (int)str_replace('BED_DISPLAY_CODE_', '', (string)$key);
+            if ($id > 0 && trim((string)$val) !== '') {
+                $map[$id] = trim((string)$val);
+            }
+        }
+    } catch (Throwable $e) { /* bỏ qua nếu bảng chưa có */ }
+    return $map;
+}
+
+function qgTenGiuongHienThi(int $maGiuong, $soPhong, $soGiuong, array $mapMaHienThi = []): string {
+    if (!empty($mapMaHienThi[$maGiuong])) {
+        return $mapMaHienThi[$maGiuong];
+    }
+    return formatBedCode($soPhong, $soGiuong);
+}
 
 // ==================== ĐỌC THÔNG TIN BỆNH VIỆN TỪ CAU_HINH ====================
 $ten_benh_vien = 'Bệnh viện Đa khoa Trung ương';
@@ -100,12 +127,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ajax_action'])) {
 
         try {
             if ($ma_ghi_chu > 0) {
-                // Cập nhật
                 $st = $pdo->prepare("UPDATE ghi_chu_benh_nhan SET NoiDung = ? WHERE MaGhiChu = ?");
                 $st->execute([$noi_dung, $ma_ghi_chu]);
                 echo json_encode(['ok' => true, 'message' => 'Đã cập nhật ghi chú.']);
             } else {
-                // Thêm mới
                 $st = $pdo->prepare("INSERT INTO ghi_chu_benh_nhan (MaBenhNhan, NoiDung, MaNhanVien) VALUES (?, ?, ?)");
                 $st->execute([$ma_bn, $noi_dung, $user_id]);
                 echo json_encode(['ok' => true, 'message' => 'Đã thêm ghi chú mới.']);
@@ -144,6 +169,8 @@ if ($biGioiHan && $filter_khoa > 0 && !in_array($filter_khoa, $dsKhoaDuocXem, tr
 
 // ==================== LẤY DỮ LIỆU TỪ DATABASE ====================
 try {
+    $mapMaHienThiGiuong = qgLayMapMaHienThiGiuong($pdo);
+
     $sql_khoa = "SELECT k.MaKhoa, k.TenKhoa, COUNT(g.MaGiuong) as SoLuongGiuong
                  FROM khoa k
                  LEFT JOIN phong p ON k.MaKhoa = p.MaKhoa
@@ -196,16 +223,26 @@ try {
 
     $du_lieu_buong = [];
     foreach ($ds_phong as $phong) {
-        $sql_giuong = "SELECT g.MaGiuong, g.TrangThai as TenTrangThai, g.ViTri,
+        $sql_giuong = "SELECT g.MaGiuong, g.SoGiuong, g.TrangThai as TenTrangThai, g.ViTri,
                               bn.MaBenhNhan, bn.HoTen, bn.GioiTinh, bn.NgaySinh, bn.MaHoSo
                        FROM giuong g
                        LEFT JOIN tiep_nhan_noi_tru tn ON g.MaGiuong = tn.BenhNhanDangNoiTru AND tn.TrangThai = 'DANG_DIEU_TRI'
                        LEFT JOIN benh_nhan bn ON tn.MaBenhNhan = bn.MaBenhNhan
                        WHERE g.MaPhong = ?
-                       ORDER BY g.MaGiuong";
+                       ORDER BY g.SoGiuong, g.MaGiuong";
         $stmt_giuong = $pdo->prepare($sql_giuong);
         $stmt_giuong->execute([$phong['MaPhong']]);
         $ds_giuong = $stmt_giuong->fetchAll(PDO::FETCH_ASSOC);
+
+        foreach ($ds_giuong as &$itemGiuong) {
+            $itemGiuong['MaGiuongHienThi'] = qgTenGiuongHienThi(
+                (int)$itemGiuong['MaGiuong'],
+                $phong['SoPhong'] ?? '',
+                $itemGiuong['SoGiuong'] ?? '',
+                $mapMaHienThiGiuong
+            );
+        }
+        unset($itemGiuong);
 
         $phong['danh_sach_giuong'] = $ds_giuong;
         $phong['so_giuong'] = count($ds_giuong);
@@ -341,7 +378,7 @@ if (isset($_GET['export']) && $_GET['export'] === 'print') {
   <thead>
     <tr>
       <th style="width:40px;">STT</th>
-      <th style="width:80px;">Mã giường</th>
+      <th style="width:110px;">Mã giường</th>
       <th>Khoa</th>
       <th>Buồng</th>
       <th style="width:100px;">Trạng thái</th>
@@ -365,7 +402,7 @@ if (isset($_GET['export']) && $_GET['export'] === 'print') {
     ?>
     <tr>
       <td class="center"><?php echo $stt++; ?></td>
-      <td class="center"><strong><?php echo htmlspecialchars($giuong['MaGiuong']); ?></strong></td>
+      <td class="center"><strong><?php echo htmlspecialchars($giuong['MaGiuongHienThi']); ?></strong></td>
       <td><?php echo htmlspecialchars($buong['TenKhoa']); ?></td>
       <td><?php echo htmlspecialchars($buong['TenPhong']); ?></td>
       <td class="center <?php echo $status_class; ?>"><?php echo htmlspecialchars($giuong['TenTrangThai']); ?></td>
@@ -463,30 +500,9 @@ if (isset($_GET['export']) && $_GET['export'] === 'print') {
       </svg>
       Sơ đồ giường
     </button>
-
-    <?php if ($coQuyenSuaCG): ?>
-    <button class="tbtn" onclick="window.location.href='chuyengiuong.php'">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-        <polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/>
-        <polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/>
-      </svg>
-      Chuyển giường
-    </button>
-    <?php endif; ?>
     
     <div class="tsep"></div>
     
-    <?php if ($coQuyenLichTruc): ?>
-    <button class="tbtn" onclick="window.location.href='lapLichTrucTheoTuan.php'">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-        <rect x="3" y="4" width="18" height="18" rx="2"/>
-        <line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/>
-        <line x1="3" y1="10" x2="21" y2="10"/>
-      </svg>
-      Lịch trực
-    </button>
-    <?php endif; ?>
-
     <?php if ($coQuyenBaoCao): ?>
     <button class="tbtn" onclick="window.location.href='../module3/baoCaoCongSuatSuDungGiuong.php'">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -634,6 +650,7 @@ if (isset($_GET['export']) && $_GET['export'] === 'print') {
             <?php else: ?>
               <?php foreach ($buong['danh_sach_giuong'] as $giuong): 
                   $css_class = getBedCssClass($giuong['TenTrangThai'] ?? '');
+                  $ma_giuong_hien_thi = $giuong['MaGiuongHienThi'];
                   $ten_hien_thi = !empty($giuong['HoTen']) ? htmlspecialchars($giuong['HoTen']) : htmlspecialchars($giuong['TenTrangThai']);
                   if (!empty($giuong['HoTen'])) {
                       $tuoi = tinhTuoi($giuong['NgaySinh']);
@@ -644,7 +661,8 @@ if (isset($_GET['export']) && $_GET['export'] === 'print') {
               ?>
               <div class="bed <?php echo $css_class; ?>" 
                    data-status="<?php echo $css_class; ?>"
-                   data-code="<?php echo htmlspecialchars($giuong['MaGiuong']); ?>"
+                   data-bedid="<?php echo htmlspecialchars($giuong['MaGiuong']); ?>"
+                   data-code="<?php echo htmlspecialchars($ma_giuong_hien_thi); ?>"
                    data-name="<?php echo htmlspecialchars($giuong['HoTen'] ?? ''); ?>"
                    data-mabn="<?php echo htmlspecialchars($giuong['MaBenhNhan'] ?? ''); ?>"
                    data-gioitinh="<?php echo htmlspecialchars($giuong['GioiTinh'] ?? ''); ?>"
@@ -652,7 +670,7 @@ if (isset($_GET['export']) && $_GET['export'] === 'print') {
                    data-mahs="<?php echo htmlspecialchars($giuong['MaHoSo'] ?? ''); ?>"
                    data-tentrangthai="<?php echo htmlspecialchars($giuong['TenTrangThai']); ?>">
                 <div class="bed-head">
-                  <span class="bed-code"><?php echo htmlspecialchars($giuong['MaGiuong']); ?></span>
+                  <span class="bed-code"><?php echo htmlspecialchars($ma_giuong_hien_thi); ?></span>
                   <span class="dot"></span>
                 </div>
                 <div class="bed-name"><?php echo $ten_hien_thi; ?></div>
@@ -668,12 +686,13 @@ if (isset($_GET['export']) && $_GET['export'] === 'print') {
     </main>
   </div>
 
+  <!-- 🔧 ĐÃ SỬA: Thêm id="realtime-clock" để đồng hồ chạy thời gian thực -->
   <footer class="statusbar">
     <div class="sb-item"><span class="sb-dot"></span> Sẵn sàng</div>
     <div class="sb-item">Tổng: <?php echo $tong_giuong; ?> giường · Trống: <?php echo $giuong_trong; ?> · Đang dùng: <?php echo $dang_su_dung; ?> · Không khả dụng: <?php echo $khong_kha_dung; ?></div>
     <div class="spacer"></div>
     <div class="sb-item">NV: <?php echo htmlspecialchars($ho_ten_nv); ?> — <?php echo htmlspecialchars($vai_tro_nv); ?></div>
-    <div class="sb-item"><?php echo date('d/m/Y H:i'); ?></div>
+    <div class="sb-item" id="realtime-clock"><?php echo date('d/m/Y H:i:s'); ?></div>
     <div class="sb-item">CAPS</div>
   </footer>
 
@@ -740,44 +759,71 @@ if (isset($_GET['export']) && $_GET['export'] === 'print') {
 var CO_QUYEN_SUA_BN = <?php echo $coQuyenSuaBN ? 'true' : 'false'; ?>;
 var CO_QUYEN_XOA_BN = <?php echo $coQuyenXoaBN ? 'true' : 'false'; ?>;
 
-document.querySelectorAll('.chip').forEach(function (chip) {
-  chip.addEventListener('click', function () {
-    document.querySelectorAll('.chip').forEach(function (c) { c.classList.remove('active'); });
-    this.classList.add('active');
-    filterBedsByStatus(this.dataset.filter);
-  });
-});
+var currentStatusFilter = '';
+var currentKeywordFilter = '';
 
-function filterBedsByStatus(status) {
+function boDauTiengViet(str) {
+  return (str || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd');
+}
+
+function applyBedFilters() {
+  var status = currentStatusFilter;
+  var kw = boDauTiengViet(currentKeywordFilter.trim());
+
   document.querySelectorAll('.room').forEach(function (room) {
     var visibleCount = 0;
+
     room.querySelectorAll('.bed').forEach(function (bed) {
-      if (status === '' || bed.dataset.status === status) { bed.style.display = ''; visibleCount++; }
-      else { bed.style.display = 'none'; }
+      var matchStatus = (status === '' || bed.dataset.status === status);
+
+      var code = boDauTiengViet(bed.dataset.code || '');
+      var name = boDauTiengViet(bed.dataset.name || '');
+      var mahs = boDauTiengViet(bed.dataset.mahs || '');
+      var matchKeyword = (
+        kw === '' ||
+        code.includes(kw) ||
+        name.includes(kw) ||
+        mahs.includes(kw)
+      );
+
+      if (matchStatus && matchKeyword) {
+        bed.style.display = '';
+        visibleCount++;
+      } else {
+        bed.style.display = 'none';
+      }
     });
+
     room.style.display = (visibleCount > 0) ? '' : 'none';
   });
 }
 
+document.querySelectorAll('.chip').forEach(function (chip) {
+  chip.addEventListener('click', function () {
+    currentStatusFilter = this.dataset.filter || '';
+    document.querySelectorAll('.chip').forEach(function (c) {
+      c.classList.toggle('active', c === chip);
+    });
+    document.getElementById('status-select').value = currentStatusFilter;
+    applyBedFilters();
+  });
+});
+
 document.getElementById('status-select').addEventListener('change', function () {
-  var val = this.value;
-  document.querySelectorAll('.chip').forEach(function (c) { c.classList.toggle('active', c.dataset.filter === val); });
-  filterBedsByStatus(val);
+  currentStatusFilter = this.value || '';
+  document.querySelectorAll('.chip').forEach(function (c) {
+    c.classList.toggle('active', (c.dataset.filter || '') === currentStatusFilter);
+  });
+  applyBedFilters();
 });
 
 document.getElementById('search-input').addEventListener('input', function () {
-  var kw = this.value.toLowerCase().trim();
-  document.querySelectorAll('.room').forEach(function (room) {
-    var visibleCount = 0;
-    room.querySelectorAll('.bed').forEach(function (bed) {
-      var code = (bed.dataset.code || '').toLowerCase();
-      var name = (bed.dataset.name || '').toLowerCase();
-      var text = bed.textContent.toLowerCase();
-      if (kw === '' || code.includes(kw) || name.includes(kw) || text.includes(kw)) { bed.style.display = ''; visibleCount++; }
-      else { bed.style.display = 'none'; }
-    });
-    room.style.display = (visibleCount > 0) ? '' : 'none';
-  });
+  currentKeywordFilter = this.value || '';
+  applyBedFilters();
 });
 
 // XỬ LÝ CLICK VÀO GIƯỜNG ĐỂ MỞ MODAL
@@ -787,8 +833,8 @@ document.querySelectorAll('.bed').forEach(function (bed) {
     var maBn = this.dataset.mabn;
     
     if (status === 'occupied' && !CO_QUYEN_SUA_BN && !CO_QUYEN_XOA_BN) {
-        var bedCode = this.querySelector('.bed-code').textContent;
-        var bedName = this.querySelector('.bed-name').textContent;
+        var bedCode = this.dataset.code;
+        var bedName = this.dataset.name;
         alert('Chi tiết giường: ' + bedCode + '\nBệnh nhân: ' + bedName + '\n\n(Bạn chỉ có quyền xem)');
         return;
     }
@@ -817,7 +863,6 @@ function openPatientModal(bedElement) {
     document.getElementById('modal-ngay-sinh').value = bedElement.dataset.ngaysinh || '';
     document.getElementById('modal-ma-hs').value = bedElement.dataset.mahs || '';
     
-    // Phân quyền hiển thị nút Lưu thông tin
     if (!CO_QUYEN_SUA_BN) {
         document.getElementById('btn-save').style.display = 'none';
         document.getElementById('modal-ho-ten').disabled = true;
@@ -832,7 +877,6 @@ function openPatientModal(bedElement) {
         document.getElementById('modal-ma-hs').disabled = false;
     }
     
-    // Phân quyền cho phần ghi chú
     if (!CO_QUYEN_SUA_BN) {
         document.getElementById('note-content').disabled = true;
         document.getElementById('btn-save-note').style.display = 'none';
@@ -840,13 +884,11 @@ function openPatientModal(bedElement) {
     } else {
         document.getElementById('note-content').disabled = false;
         document.getElementById('btn-save-note').style.display = 'inline-block';
-        // Nút xóa sẽ được hiển thị nếu có dữ liệu (trong hàm loadNote)
     }
 
     document.getElementById('modal-alert').style.display = 'none';
     document.getElementById('patientModal').style.display = 'flex';
     
-    // Load ghi chú
     loadNote(bedElement.dataset.mabn);
 }
 
@@ -951,7 +993,7 @@ function saveNote() {
         .then(res => {
             if (res.ok) {
                 alert('Đã lưu ghi chú!');
-                loadNote(maBn); // Tải lại để lấy ID mới (nếu là thêm mới)
+                loadNote(maBn);
             } else {
                 alert(res.error || 'Có lỗi xảy ra.');
             }
@@ -988,6 +1030,31 @@ function deleteNote() {
         })
         .catch(() => alert('Lỗi kết nối.'));
 }
+
+// 🔧 ĐỒNG HỒ THỜI GIAN THỰC (#realtime-clock)
+(function () {
+    const clockEl = document.getElementById('realtime-clock');
+    if (!clockEl) return;
+
+    function pad2(n) {
+        return String(n).padStart(2, '0');
+    }
+
+    function updateClock() {
+        const now = new Date();
+        const day = pad2(now.getDate());
+        const month = pad2(now.getMonth() + 1);
+        const year = now.getFullYear();
+        const hours = pad2(now.getHours());
+        const minutes = pad2(now.getMinutes());
+        const seconds = pad2(now.getSeconds());
+
+        clockEl.textContent = `${day}/${month}/${year} ${hours}:${minutes}:${seconds}`;
+    }
+
+    updateClock();
+    setInterval(updateClock, 1000);
+})();
 </script>
 
 </body>

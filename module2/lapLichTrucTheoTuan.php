@@ -391,7 +391,7 @@ if (isset($_GET['export']) && $_GET['export'] === 'excel') {
 <title>Lập lịch trực theo tuần — Hệ thống Quản lý Giường bệnh</title>
 <link rel="stylesheet" href="../css/hethong.css">
 <link rel="stylesheet" href="../css/menu.css">
-<link rel="stylesheet" href="../css/lapLichTrucTheoTuan.css">
+<link rel="stylesheet" href="../css/lapLichTrucTheoTuan.css?v=<?php echo time(); ?>">
 <script src="../js/menu-loader.js" defer></script>
 <style>
   .avatar-ld   { background: linear-gradient(135deg, #d97706, #f59e0b); }
@@ -565,13 +565,7 @@ if (isset($_GET['export']) && $_GET['export'] === 'excel') {
         </ul>
       </div>
       <div class="sidebar-section">
-        <div class="side-title">Chế độ xem</div>
-        <ul class="tree view-tree">
-          <li><span>📅</span><span>Theo ngày</span></li>
-          <li class="active"><span>📆</span><span>Theo tuần</span></li>
-          <li><span>🗓️</span><span>Theo tháng</span></li>
-        </ul>
-      </div>
+        
       <div class="sidebar-section legend">
         <div class="side-title">Chú thích ca</div>
         <div class="legend-item"><span class="shift-dot dot-morning"></span><span>Ca Sáng</span></div>
@@ -749,7 +743,8 @@ if (isset($_GET['export']) && $_GET['export'] === 'excel') {
     <div class="sb-item">Tuần: <strong><?php echo $week_number; ?>/<?php echo $year; ?></strong> · Ca trực: <strong>21</strong> · Đã phân: <strong><?php echo $so_ca_co_nguoi; ?></strong> · Khoa: <strong><?php echo htmlspecialchars($current_khoa_name); ?></strong></div>
     <div class="spacer"></div>
     <div class="sb-item">NV: <?php echo htmlspecialchars($ho_ten_nv); ?> — <?php echo htmlspecialchars($vai_tro_nv); ?></div>
-    <div class="sb-item"><?php echo date('d/m/Y H:i'); ?></div>
+    <!-- 🔧 ĐÃ SỬA: Thêm id="realtime-clock" để đồng hồ chạy thời gian thực -->
+    <div class="sb-item" id="realtime-clock"><?php echo date('d/m/Y H:i:s'); ?></div>
   </footer>
 </div>
 
@@ -1086,6 +1081,24 @@ if (isset($_GET['export']) && $_GET['export'] === 'excel') {
       .catch(() => alert('Lỗi kết nối.'));
   });
 })();
+
+// 🔧 ĐỒNG HỒ THỜI GIAN THỰC (#realtime-clock)
+var clockEl = document.getElementById('realtime-clock');
+if (clockEl) {
+  function pad2(n) { return String(n).padStart(2, '0'); }
+  function updateClock() {
+    var now = new Date();
+    clockEl.textContent =
+      pad2(now.getDate()) + '/' +
+      pad2(now.getMonth() + 1) + '/' +
+      now.getFullYear() + ' ' +
+      pad2(now.getHours()) + ':' +
+      pad2(now.getMinutes()) + ':' +
+      pad2(now.getSeconds());
+  }
+  updateClock();
+  setInterval(updateClock, 1000);
+}
 
 // Điều hướng tuần
 document.getElementById('btn-prev-week').addEventListener('click', function () {

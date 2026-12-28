@@ -777,10 +777,6 @@ try {
   <div id="menu-placeholder"></div>
 
   <div class="toolbar">
-    <button class="tbtn tbtn-primary" id="btn-open-modal-day">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-      Phân công mới
-    </button>
     <button class="tbtn" onclick="window.location.reload();">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
       Làm mới
@@ -1045,7 +1041,8 @@ try {
     </div>
     <div class="spacer"></div>
     <div class="sb-item">NV: <?php echo htmlspecialchars($ho_ten_nv); ?> — <?php echo htmlspecialchars($vai_tro_nv); ?></div>
-    <div class="sb-item"><?php echo date('d/m/Y H:i'); ?></div>
+    <!-- 🔧 ĐÃ SỬA: Thêm id="realtime-clock" để đồng hồ chạy thời gian thực -->
+    <div class="sb-item" id="realtime-clock"><?php echo date('d/m/Y H:i:s'); ?></div>
   </footer>
 
 </div>
@@ -1312,11 +1309,8 @@ try {
       moModal(this.getAttribute('data-mode'), this.getAttribute('data-ca'));
     });
   });
-  document.getElementById('btn-open-modal-day').addEventListener('click', function () {
-    var isDayMode = <?php echo $mode === 'day' ? 'true' : 'false'; ?>;
-    if (isDayMode) moModal('day', '');
-    else           moModal('shift', 'SANG');
-  });
+  // 🔧 ĐÃ XÓA NÚT "Phân công mới" — event listener cho nút này cũng được bỏ.
+  //    Không còn nút #btn-open-modal-day trên giao diện.
 
   searchEl.addEventListener('input', function () { locDanhSach(this.value); });
 
@@ -1391,6 +1385,24 @@ try {
 
   listEl.querySelectorAll('.staff-pick-item').forEach(attachPickHandler);
 })();
+
+// 🔧 ĐỒNG HỒ THỜI GIAN THỰC (#realtime-clock)
+var clockEl = document.getElementById('realtime-clock');
+if (clockEl) {
+  function pad2(n) { return String(n).padStart(2, '0'); }
+  function updateClock() {
+    var now = new Date();
+    clockEl.textContent =
+      pad2(now.getDate()) + '/' +
+      pad2(now.getMonth() + 1) + '/' +
+      now.getFullYear() + ' ' +
+      pad2(now.getHours()) + ':' +
+      pad2(now.getMinutes()) + ':' +
+      pad2(now.getSeconds());
+  }
+  updateClock();
+  setInterval(updateClock, 1000);
+}
 
 function inLichTruc() {
   var params = new URLSearchParams();

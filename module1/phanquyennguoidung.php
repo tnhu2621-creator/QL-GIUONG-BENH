@@ -4,12 +4,9 @@
  * TRANG PHÂN QUYỀN NGƯỜI DÙNG + QUẢN LÝ TÀI KHOẢN + PHÂN QUYỀN KHOA
  * Hệ thống Quản lý Giường bệnh — Bệnh viện Đa khoa Trung ương
  *
- * 🔧 SỬA LẦN 4:
- *   - TỰ ĐỘNG TẠO NHÂN VIÊN khi thêm tài khoản mới
- *     (INSERT vào bảng nhan_vien + gán MaNhanVien vào tai_khoan)
- *   - ĐỒNG BỘ nhân viên khi sửa tài khoản (HoTen, VaiTro, MaKhoa)
- *   - VÔ HIỆU HÓA nhân viên khi xóa tài khoản (giữ lịch sử)
- *   - ĐỒNG BỘ MaKhoa của nhân viên khi lưu phân quyền khoa
+ * 🔧 SỬA LẦN 5:
+ *   - Thêm tùy chọn "Tất cả khoa" (value="-1") cho Thêm/Sửa người dùng
+ *   - Xử lý MaKhoa = NULL khi chọn "Tất cả khoa" / "Chưa phân khoa" và gán toàn bộ khoa vào phan_quyen_khoa
  * ============================================================
  */
 
@@ -175,7 +172,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $pdo->beginTransaction();
                 $pdo->prepare("DELETE FROM phan_quyen_khoa WHERE MaTaiKhoan = ?")->execute([$user_id]);
 
-                // Lấy MaNhanVien liên kết để đồng bộ
                 $stmt = $pdo->prepare("SELECT MaNhanVien FROM tai_khoan WHERE MaTaiKhoan = ?");
                 $stmt->execute([$user_id]);
                 $ma_nv_lienket = $stmt->fetchColumn();
@@ -188,7 +184,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $ma_khoa_chinh = (int)$ds_khoa_duoc_chon[0];
                     $pdo->prepare("UPDATE tai_khoan SET MaKhoa = ? WHERE MaTaiKhoan = ?")->execute([$ma_khoa_chinh, $user_id]);
 
-                    // 🔧 Đồng bộ MaKhoa cho nhân viên liên kết
                     if ($ma_nv_lienket) {
                         $pdo->prepare("UPDATE nhan_vien SET MaKhoa = ? WHERE MaNhanVien = ?")
                             ->execute([$ma_khoa_chinh, $ma_nv_lienket]);
@@ -196,7 +191,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 } else {
                     $pdo->prepare("UPDATE tai_khoan SET MaKhoa = NULL WHERE MaTaiKhoan = ?")->execute([$user_id]);
 
-                    // 🔧 Đồng bộ MaKhoa = NULL cho nhân viên liên kết
                     if ($ma_nv_lienket) {
                         $pdo->prepare("UPDATE nhan_vien SET MaKhoa = NULL WHERE MaNhanVien = ?")
                             ->execute([$ma_nv_lienket]);
@@ -213,7 +207,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $ho_ten     = trim($_POST['ho_ten'] ?? '');
                 $vai_tro    = trim($_POST['vai_tro'] ?? 'DIEU_DUONG');
                 $trang_thai = trim($_POST['trang_thai'] ?? 'HOAT_DONG');
-                $ma_khoa    = (int)($_POST['ma_khoa'] ?? 0);
+                $ma_khoa    = (int)($_POST['ma_khoa'] ?? 0); // 0: chưa phân khoa, -1: tất cả khoa, >0: khoa cụ thể
 
                 if ($ten_dn === '' || $mat_khau === '' || $ho_ten === '') {
                     $save_error = 'Vui lòng nhập đầy đủ Tên đăng nhập, Mật khẩu và Họ tên.';
@@ -231,7 +225,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                 // 🔧 BƯỚC 1: TẠO NHÂN VIÊN TRƯỚC
                 $chuc_danh = mapVaiTroSangChucDanh($vai_tro);
-                $ma_khoa_nv = $ma_khoa > 0 ? $ma_khoa : null;
+                $ma_khoa_nv = ($ma_khoa > 0) ? $ma_khoa : null;
                 $trang_thai_nv = ($trang_thai === 'HOAT_DONG') ? 'HOAT_DONG' : 'NGUNG_HOAT_DONG';
 
                 $stmt = $pdo->prepare("INSERT INTO nhan_vien (HoTen, ChucDanh, MaKhoa, TrangThai) VALUES (?, ?, ?, ?)");
@@ -241,8 +235,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 // 🔧 BƯỚC 2: TẠO TÀI KHOẢN + GÁN MaNhanVien
                 $hash = password_hash($mat_khau, PASSWORD_DEFAULT);
                 $stmt = $pdo->prepare("INSERT INTO tai_khoan (MaNhanVien, TenDangNhap, MatKhau, HoTen, VaiTro, TrangThai, MaKhoa) VALUES (?, ?, ?, ?, ?, ?, ?)");
-                $stmt->execute([$new_ma_nv, $ten_dn, $hash, $ho_ten, $vai_tro, $trang_thai, $ma_khoa]);
+                $stmt->execute([$new_ma_nv, $ten_dn, $hash, $ho_ten, $vai_tro, $trang_thai, $ma_khoa_nv]);
                 $new_user_id = (int)$pdo->lastInsertId();
+
+                // 🔧 BƯỚC 2B: GÁN PHÂN QUYỀN KHOA (nếu chọn Tất cả khoa hoặc 1 khoa cụ thể)
+                if ($ma_khoa === -1 && !empty($ds_khoa_all)) {
+                    $stmt_pk = $pdo->prepare("INSERT INTO phan_quyen_khoa (MaTaiKhoan, MaKhoa) VALUES (?, ?)");
+                    foreach ($ds_khoa_all as $k) {
+                        $stmt_pk->execute([$new_user_id, (int)$k['MaKhoa']]);
+                    }
+                } elseif ($ma_khoa > 0) {
+                    $stmt_pk = $pdo->prepare("INSERT INTO phan_quyen_khoa (MaTaiKhoan, MaKhoa) VALUES (?, ?)");
+                    $stmt_pk->execute([$new_user_id, $ma_khoa]);
+                }
 
                 // 🔧 BƯỚC 3: ÁP DỤNG MẪU QUYỀN
                 if (isset($MAU_QUYEN[$vai_tro])) {
@@ -254,7 +259,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
 
                 $pdo->commit();
-                $save_success = 'Đã thêm người dùng <strong>' . htmlspecialchars($ho_ten) . '</strong> thành công. '
+                $khoa_msg = ($ma_khoa === -1) ? ' (Tất cả khoa)' : '';
+                $save_success = 'Đã thêm người dùng <strong>' . htmlspecialchars($ho_ten) . '</strong>' . $khoa_msg . ' thành công. '
                               . 'Nhân viên <strong>#' . $new_ma_nv . '</strong> đã được tạo tự động và liên kết với tài khoản.';
                 break;
 
@@ -273,29 +279,35 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                 $pdo->beginTransaction();
 
-                // Cập nhật tài khoản
+                $ma_khoa_val = ($ma_khoa > 0) ? $ma_khoa : null;
                 $stmt = $pdo->prepare("UPDATE tai_khoan SET HoTen = ?, VaiTro = ?, TrangThai = ?, MaKhoa = ? WHERE MaTaiKhoan = ?");
-                $stmt->execute([$ho_ten, $vai_tro, $trang_thai, $ma_khoa, $ma_tk]);
+                $stmt->execute([$ho_ten, $vai_tro, $trang_thai, $ma_khoa_val, $ma_tk]);
 
-                // 🔧 Đồng bộ nhân viên liên kết
+                if ($ma_khoa === -1 && !empty($ds_khoa_all)) {
+                    $pdo->prepare("DELETE FROM phan_quyen_khoa WHERE MaTaiKhoan = ?")->execute([$ma_tk]);
+                    $stmt_pk = $pdo->prepare("INSERT INTO phan_quyen_khoa (MaTaiKhoan, MaKhoa) VALUES (?, ?)");
+                    foreach ($ds_khoa_all as $k) {
+                        $stmt_pk->execute([$ma_tk, (int)$k['MaKhoa']]);
+                    }
+                }
+
                 $stmt = $pdo->prepare("SELECT MaNhanVien FROM tai_khoan WHERE MaTaiKhoan = ?");
                 $stmt->execute([$ma_tk]);
                 $ma_nv_lienket = $stmt->fetchColumn();
 
                 if ($ma_nv_lienket) {
                     $chuc_danh = mapVaiTroSangChucDanh($vai_tro);
-                    $ma_khoa_nv = $ma_khoa > 0 ? $ma_khoa : null;
                     $trang_thai_nv = ($trang_thai === 'HOAT_DONG') ? 'HOAT_DONG' : 'NGUNG_HOAT_DONG';
 
                     $stmt = $pdo->prepare("UPDATE nhan_vien SET HoTen = ?, ChucDanh = ?, MaKhoa = ?, TrangThai = ? WHERE MaNhanVien = ?");
-                    $stmt->execute([$ho_ten, $chuc_danh, $ma_khoa_nv, $trang_thai_nv, $ma_nv_lienket]);
+                    $stmt->execute([$ho_ten, $chuc_danh, $ma_khoa_val, $trang_thai_nv, $ma_nv_lienket]);
                 }
 
                 $pdo->commit();
                 $save_success = 'Đã cập nhật thông tin người dùng thành công (đồng bộ cả nhân viên).';
                 break;
 
-                        // ---------- XÓA NGƯỜI DÙNG ----------
+            // ---------- XÓA NGƯỜI DÙNG ----------
             case 'delete_user':
                 $ma_tk = (int)($_POST['ma_tai_khoan'] ?? 0);
 
@@ -310,50 +322,37 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                 $pdo->beginTransaction();
 
-                // Lấy MaNhanVien liên kết trước khi xóa
                 $stmt = $pdo->prepare("SELECT MaNhanVien FROM tai_khoan WHERE MaTaiKhoan = ?");
                 $stmt->execute([$ma_tk]);
                 $ma_nv_lienket = $stmt->fetchColumn();
 
-                // 🔧 XỬ LÝ KHÓA NGOẠI: Gỡ liên kết tới tài khoản này trước khi xóa
-                // 1. Bảng phan_giuong — cột NguoiThucHien
                 try {
                     $pdo->prepare("UPDATE phan_giuong SET NguoiThucHien = NULL WHERE NguoiThucHien = ?")
                         ->execute([$ma_tk]);
                 } catch (Throwable $e) {
-                    // Bỏ qua nếu cột không tồn tại
                 }
 
-                // 2. Bảng phan_giuong — cột NguoiTraGiuong (nếu có)
                 try {
                     $pdo->prepare("UPDATE phan_giuong SET NguoiTraGiuong = NULL WHERE NguoiTraGiuong = ?")
                         ->execute([$ma_tk]);
                 } catch (Throwable $e) {
-                    // Bỏ qua nếu cột không tồn tại
                 }
 
-                // 3. Bảng nhat_ky_truy_cap — cột MaTaiKhoan (giữ log nhưng gỡ FK)
                 try {
                     $pdo->prepare("UPDATE nhat_ky_truy_cap SET MaTaiKhoan = NULL WHERE MaTaiKhoan = ?")
                         ->execute([$ma_tk]);
                 } catch (Throwable $e) {
-                    // Bỏ qua nếu cột không tồn tại
                 }
 
-                // 4. Xóa phân quyền chức năng + phân quyền khoa
                 $pdo->prepare("DELETE FROM phan_quyen WHERE MaTaiKhoan = ?")->execute([$ma_tk]);
                 $pdo->prepare("DELETE FROM phan_quyen_khoa WHERE MaTaiKhoan = ?")->execute([$ma_tk]);
-
-                // 5. Xóa tài khoản
                 $pdo->prepare("DELETE FROM tai_khoan WHERE MaTaiKhoan = ?")->execute([$ma_tk]);
 
-                // 6. Vô hiệu hóa nhân viên liên kết (giữ lịch sử ca trực)
                 if ($ma_nv_lienket) {
                     try {
                         $pdo->prepare("UPDATE nhan_vien SET TrangThai = 'NGUNG_HOAT_DONG' WHERE MaNhanVien = ?")
                             ->execute([$ma_nv_lienket]);
                     } catch (Throwable $e) {
-                        // Bỏ qua nếu bảng/cột không tồn tại
                     }
                 }
 
@@ -394,7 +393,6 @@ try {
     $tong_bac_si = (int)$pdo->query("SELECT COUNT(*) FROM tai_khoan WHERE VaiTro LIKE '%BAC_SI%' OR VaiTro LIKE '%bác sĩ%'")->fetchColumn();
     $tong_dieu_duong = (int)$pdo->query("SELECT COUNT(*) FROM tai_khoan WHERE VaiTro LIKE '%DIEU_DUONG%' OR VaiTro LIKE '%điều dưỡng%'")->fetchColumn();
 
-    // 🔧 Thêm MaNhanVien vào truy vấn danh sách user
     $ds_users = $pdo->query("
         SELECT MaTaiKhoan, TenDangNhap, HoTen, VaiTro, TrangThai, CreatedAt, MaKhoa, MaNhanVien
         FROM tai_khoan
@@ -516,7 +514,6 @@ $isAdminSelected = ($selected_user && $selected_user['VaiTro'] === 'ADMIN');
   
   .perm-table input[type=checkbox]:disabled { opacity: 0.7; cursor: not-allowed; }
 
-  /* 🔧 Badge Mã NV */
   .ma-nv-badge {
     display: inline-block;
     padding: 2px 8px;
@@ -770,7 +767,7 @@ $isAdminSelected = ($selected_user && $selected_user['VaiTro'] === 'ADMIN');
     <div class="sb-item">Đang chọn: <?php echo $selected_user ? htmlspecialchars($selected_user['HoTen']) : 'Chưa chọn'; ?></div>
     <div class="spacer"></div>
     <div class="sb-item">NV: <?php echo htmlspecialchars($ho_ten_nv); ?> — <?php echo htmlspecialchars($vai_tro_nv); ?></div>
-    <div class="sb-item"><?php echo date('d/m/Y H:i'); ?></div>
+    <div class="sb-item" id="realtime-clock"><?php echo date('d/m/Y H:i:s'); ?></div>
   </footer>
 </div>
 
@@ -789,6 +786,7 @@ $isAdminSelected = ($selected_user && $selected_user['VaiTro'] === 'ADMIN');
           <label>Khoa</label>
           <select name="ma_khoa">
             <option value="0">-- Chưa phân khoa --</option>
+            <option value="-1">Tất cả khoa</option>
             <?php foreach ($ds_khoa_all as $k): ?>
               <option value="<?php echo $k['MaKhoa']; ?>"><?php echo htmlspecialchars($k['TenKhoa']); ?></option>
             <?php endforeach; ?>
@@ -826,6 +824,7 @@ $isAdminSelected = ($selected_user && $selected_user['VaiTro'] === 'ADMIN');
           <label>Khoa</label>
           <select name="ma_khoa" id="edit-ma-khoa">
             <option value="0">-- Chưa phân khoa --</option>
+            <option value="-1">Tất cả khoa</option>
             <?php foreach ($ds_khoa_all as $k): ?>
               <option value="<?php echo $k['MaKhoa']; ?>"><?php echo htmlspecialchars($k['TenKhoa']); ?></option>
             <?php endforeach; ?>
@@ -985,6 +984,31 @@ document.querySelectorAll('.btn-mau').forEach(function (btn) {
     });
   });
 });
+
+// 🔧 ĐỒNG HỒ THỜI GIAN THỰC (#realtime-clock)
+(function () {
+  const clockEl = document.getElementById('realtime-clock');
+  if (!clockEl) return;
+
+  function pad2(n) {
+    return String(n).padStart(2, '0');
+  }
+
+  function updateClock() {
+    const now = new Date();
+    const day = pad2(now.getDate());
+    const month = pad2(now.getMonth() + 1);
+    const year = now.getFullYear();
+    const hours = pad2(now.getHours());
+    const minutes = pad2(now.getMinutes());
+    const seconds = pad2(now.getSeconds());
+
+    clockEl.textContent = `${day}/${month}/${year} ${hours}:${minutes}:${seconds}`;
+  }
+
+  updateClock();
+  setInterval(updateClock, 1000);
+})();
 </script>
 
 </body>

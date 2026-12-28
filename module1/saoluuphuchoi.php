@@ -32,7 +32,7 @@ const SL_NHOM = [
 const SL_VIEW = ['VIEW_BENH_NHAN_NOI_TRU', 'VIEW_DANH_SACH_GIUONG', 'VIEW_GIUONG_TRONG', 'VIEW_LICH_SU_GIUONG', 'VIEW_PHONG_THONG_KE'];
 // Lịch sao lưu: khóa lưu trong CAU_HINH => [nhãn, số giây tối thiểu giữa hai lần sao lưu tự động]
 const SL_LICH = [
-    'NGAY'  => ['Mỗi ngày (khuyến nghị 02:00 sáng)', 23 * 3600],
+    'NGAY'  => ['Mỗi ngày (khuyến nghị 19:00)', 23 * 3600],
     '12GIO' => ['Mỗi 12 giờ',                         11 * 3600],
     'TUAN'  => ['Mỗi tuần (Chủ nhật)',                6 * 86400 + 23 * 3600],
     'KHONG' => ['Không tự động',                      null],
@@ -1008,7 +1008,8 @@ $coChayLenh = (function_exists('proc_open') && !slHamBiTat('proc_open'))
     <div class="sb-item">Dung lượng trống: <?php echo $dungLuongTrong !== false ? h(slDungLuong($dungLuongTrong)) . ' / ' . h(slDungLuong($dungLuongTong)) : 'không xác định'; ?></div>
     <div class="spacer"></div>
     <div class="sb-item">NV: <?php echo h($hoTenToi); ?> — <?php echo h(nhanVaiTro()); ?></div>
-    <div class="sb-item"><?php echo date('d/m/Y H:i'); ?></div>
+    <!-- 🔧 ĐÃ SỬA: Thêm id="realtime-clock" để đồng hồ chạy thời gian thực -->
+    <div class="sb-item" id="realtime-clock"><?php echo date('d/m/Y H:i:s'); ?></div>
   </footer>
 </div>
 
@@ -1043,6 +1044,31 @@ function slXacNhanSaoLuu(e) {
   if (chon === 0) { alert('Vui lòng chọn ít nhất một nhóm dữ liệu để sao lưu.'); return false; }
   return true;
 }
+
+// 🔧 ĐỒNG HỒ THỜI GIAN THỰC (#realtime-clock)
+(function () {
+  const clockEl = document.getElementById('realtime-clock');
+  if (!clockEl) return;
+
+  function pad2(n) {
+    return String(n).padStart(2, '0');
+  }
+
+  function updateClock() {
+    const now = new Date();
+    const day = pad2(now.getDate());
+    const month = pad2(now.getMonth() + 1);
+    const year = now.getFullYear();
+    const hours = pad2(now.getHours());
+    const minutes = pad2(now.getMinutes());
+    const seconds = pad2(now.getSeconds());
+
+    clockEl.textContent = `${day}/${month}/${year} ${hours}:${minutes}:${seconds}`;
+  }
+
+  updateClock();
+  setInterval(updateClock, 1000);
+})();
 </script>
 
 </body>

@@ -1049,7 +1049,8 @@ if (isset($_GET['export']) && $_GET['export'] === 'pdf') {
     <div class="sb-item">Khoảng thời gian: <strong><?php echo $from_dt->format('d/m/Y'); ?> – <?php echo $to_dt->format('d/m/Y'); ?></strong> · Bản ghi: <strong><?php echo $total_records; ?></strong></div>
     <div class="spacer"></div>
     <div class="sb-item">NV: <?php echo htmlspecialchars($ho_ten_nv); ?> — <?php echo htmlspecialchars($vai_tro_nv); ?></div>
-    <div class="sb-item"><?php echo date('d/m/Y H:i'); ?></div>
+    <!-- 🔧 ĐÃ SỬA: Thêm id="realtime-clock" để đồng hồ chạy thời gian thực -->
+    <div class="sb-item" id="realtime-clock"><?php echo date('d/m/Y H:i:s'); ?></div>
   </footer>
 
 </div>
@@ -1111,6 +1112,24 @@ document.querySelectorAll('.data-table tbody tr').forEach(function (row) {
     alert('Xem chi tiết biến động: ' + title);
   });
 });
+
+// 🔧 ĐỒNG HỒ THỜI GIAN THỰC (#realtime-clock)
+var clockEl = document.getElementById('realtime-clock');
+if (clockEl) {
+  function pad2(n) { return String(n).padStart(2, '0'); }
+  function updateClock() {
+    var now = new Date();
+    clockEl.textContent =
+      pad2(now.getDate()) + '/' +
+      pad2(now.getMonth() + 1) + '/' +
+      now.getFullYear() + ' ' +
+      pad2(now.getHours()) + ':' +
+      pad2(now.getMinutes()) + ':' +
+      pad2(now.getSeconds());
+  }
+  updateClock();
+  setInterval(updateClock, 1000);
+}
 </script>
 
 </body>

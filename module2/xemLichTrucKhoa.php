@@ -3,6 +3,9 @@ session_start();
 
 // ==================== KẾT NỐI CSDL ====================
 require_once __DIR__ . '/../config/database.php';
+if (file_exists(__DIR__ . '/../config/auth.php')) {
+    require_once __DIR__ . '/../config/auth.php';
+}
 
 if (!isset($_SESSION['user_id'])) {
     header('Location: /web/module1/dangnhap.php');
@@ -10,14 +13,56 @@ if (!isset($_SESSION['user_id'])) {
 }
 
 $ho_ten_nv = $_SESSION['ho_ten'] ?? 'Khách';
-$vai_tro_nv = $_SESSION['vai_tro'] ?? 'Nhân viên';
+$vai_tro_nv = $_SESSION['vai_tro'] ?? ($_SESSION['role'] ?? 'Nhân viên');
+
+// Nhận diện vai trò Admin (hỗ trợ cả hàm laAdmin() nếu có và các cách lưu vai trò phổ biến)
+$is_admin = (
+    (function_exists('laAdmin') && laAdmin()) ||
+    strtoupper(trim((string)$vai_tro_nv)) === 'ADMIN' ||
+    mb_strtolower(trim((string)$vai_tro_nv), 'UTF-8') === 'quản trị viên' ||
+    (isset($_SESSION['ma_quyen']) && (int)$_SESSION['ma_quyen'] === 1)
+);
+
+// ==================== XÁC ĐỊNH KHOA CỦA TÀI KHOẢN ĐĂNG NHẬP ====================
+$ma_khoa_dang_nhap = 0;
+
+if (isset($_SESSION['ma_khoa']) && intval($_SESSION['ma_khoa']) > 0) {
+    $ma_khoa_dang_nhap = intval($_SESSION['ma_khoa']);
+} elseif (isset($_SESSION['MaKhoa']) && intval($_SESSION['MaKhoa']) > 0) {
+    $ma_khoa_dang_nhap = intval($_SESSION['MaKhoa']);
+} else {
+    // Dự phòng: Nếu lúc đăng nhập chưa lưu ma_khoa vào SESSION thì truy vấn từ bảng nhan_vien
+    try {
+        $ma_nv_lookup = $_SESSION['ma_nhan_vien'] ?? $_SESSION['MaNhanVien'] ?? $_SESSION['user_id'];
+        $stmt_khoa_nv = $pdo->prepare("SELECT MaKhoa FROM nhan_vien WHERE MaNhanVien = ? LIMIT 1");
+        $stmt_khoa_nv->execute([$ma_nv_lookup]);
+        $row_khoa_nv = $stmt_khoa_nv->fetch(PDO::FETCH_ASSOC);
+        if ($row_khoa_nv && intval($row_khoa_nv['MaKhoa']) > 0) {
+            $ma_khoa_dang_nhap = intval($row_khoa_nv['MaKhoa']);
+            $_SESSION['ma_khoa'] = $ma_khoa_dang_nhap;
+        }
+    } catch (PDOException $e) {
+        $ma_khoa_dang_nhap = 0;
+    }
+}
+
+if (!$is_admin && $ma_khoa_dang_nhap <= 0) {
+    die('Tài khoản của bạn chưa được gán khoa trực thuộc nên không thể xem lịch trực khoa.');
+}
 
 // ==================== XỬ LÝ THAM SỐ LỌC ====================
-$filter_khoa = isset($_GET['MaKhoa']) ? intval($_GET['MaKhoa']) : 0;
 $filter_chuc_danh = $_GET['chuc_danh'] ?? '';
 $filter_ca = $_GET['ca'] ?? '';
 $filter_nhan_vien = $_GET['nhan_vien'] ?? '';
 $view_mode = $_GET['view'] ?? 'tuan';
+
+if ($is_admin) {
+    // Admin được phép chọn khoa qua ?MaKhoa=...; nếu chưa truyền sẽ lấy khoa hoạt động đầu tiên
+    $filter_khoa = isset($_GET['MaKhoa']) ? intval($_GET['MaKhoa']) : 0;
+} else {
+    // Nhân viên thường khóa cứng theo khoa của tài khoản
+    $filter_khoa = $ma_khoa_dang_nhap;
+}
 
 // ==================== TÍNH TOÁN TUẦN HIỆN TẠI ====================
 $today = new DateTime();
@@ -61,8 +106,8 @@ function getThuText($date_str) {
 // ==================== LẤY DỮ LIỆU TỪ DATABASE ====================
 try {
     // --- LẤY THÔNG TIN BỆNH VIỆN TỪ CẤU HÌNH (ĐỒNG BỘ VỚI FILE BÁO CÁO) ---
-    $ten_benh_vien = 'Bệnh viện Đa khoa Trung ương'; // Giá trị mặc định nếu không tìm thấy
-    $dia_chi_benh_vien = ''; // Giá trị mặc định
+    $ten_benh_vien = 'Bệnh viện Đa khoa Trung ương';
+    $dia_chi_benh_vien = '';
 
     try {
         $st = $pdo->prepare("SELECT MaCauHinh, GiaTri FROM CAU_HINH WHERE MaCauHinh IN ('ten_benh_vien', 'dia_chi')");
@@ -71,19 +116,29 @@ try {
             if ($k === 'ten_benh_vien' && $v !== '') $ten_benh_vien = $v;
             if ($k === 'dia_chi' && $v !== '')       $dia_chi_benh_vien = $v;
         }
-    } catch (Throwable $e) { 
+    } catch (Throwable $e) {
         // Giữ mặc định nếu có lỗi kết nối hoặc sai tên bảng
     }
-    // ----------------------------------------------------------------------
 
-    // 1. Danh sách Khoa
-    $ds_khoa = $pdo->query("SELECT MaKhoa, TenKhoa FROM khoa WHERE TrangThai = 'HOAT_DONG'")->fetchAll(PDO::FETCH_ASSOC);
+    // 1. Lấy danh sách khoa (Admin xem được toàn bộ khoa hoạt động; nhân viên thường chỉ xem khoa của mình)
+    if ($is_admin) {
+        $stmt_ds_khoa = $pdo->query("SELECT MaKhoa, TenKhoa FROM khoa WHERE TrangThai = 'HOAT_DONG' ORDER BY MaKhoa");
+        $ds_khoa = $stmt_ds_khoa->fetchAll(PDO::FETCH_ASSOC);
+        if ($filter_khoa <= 0 && !empty($ds_khoa)) {
+            $filter_khoa = intval($ds_khoa[0]['MaKhoa']);
+        }
+    } else {
+        $stmt_ds_khoa = $pdo->prepare("SELECT MaKhoa, TenKhoa FROM khoa WHERE TrangThai = 'HOAT_DONG' AND MaKhoa = ?");
+        $stmt_ds_khoa->execute([$filter_khoa]);
+        $ds_khoa = $stmt_ds_khoa->fetchAll(PDO::FETCH_ASSOC);
+    }
 
     // 2. Lấy tên khoa hiện tại
-    $ten_khoa_hien_tai = 'Tất cả khoa';
-    if ($filter_khoa > 0) {
-        foreach ($ds_khoa as $k) {
-            if ($k['MaKhoa'] == $filter_khoa) { $ten_khoa_hien_tai = $k['TenKhoa']; break; }
+    $ten_khoa_hien_tai = 'Khoa #' . $filter_khoa;
+    foreach ($ds_khoa as $k_item) {
+        if (intval($k_item['MaKhoa']) === $filter_khoa) {
+            $ten_khoa_hien_tai = $k_item['TenKhoa'];
+            break;
         }
     }
 
@@ -120,7 +175,6 @@ try {
 
     // ==================== XỬ LÝ IN LỊCH (PDF) ====================
     if (isset($_GET['export']) && $_GET['export'] === 'pdf') {
-
         $TEN_CA_IN = ['SANG' => 'Ca Sáng', 'CHIEU' => 'Ca Chiều', 'DEM' => 'Ca Tối'];
         ?>
 <!DOCTYPE html>
@@ -154,7 +208,7 @@ try {
     margin: 0 5px;
   }
   .print-actions .btn-close { background: #fff; color: #333; border: 1px solid #ccc; }
-  
+
   @media print {
     .print-actions { display: none; }
     body { padding: 0; }
@@ -163,7 +217,6 @@ try {
 </head>
 <body>
   <div class="header">
-    <!-- SỬ DỤNG BIẾN ĐỘNG TỪ CẤU HÌNH -->
     <h1><?php echo htmlspecialchars($ten_benh_vien); ?></h1>
     <?php if (!empty($dia_chi_benh_vien)): ?>
         <p style="margin: 0 0 5px 0; font-size: 13px;"><?php echo htmlspecialchars($dia_chi_benh_vien); ?></p>
@@ -195,15 +248,15 @@ try {
       </tr>
     </thead>
     <tbody>
-      <?php 
+      <?php
       $stt = 1;
-      if (empty($ds_lich)): 
+      if (empty($ds_lich)):
       ?>
       <tr>
         <td colspan="7" class="center" style="padding: 20px;">Không có dữ liệu lịch trực.</td>
       </tr>
       <?php else: ?>
-        <?php foreach ($ds_lich as $row): 
+        <?php foreach ($ds_lich as $row):
             $r = getRoleInfo($row['ChucDanh']);
             $thu_text = getThuText($row['NgayTruc']);
             $date_text = date('d/m/Y', strtotime($row['NgayTruc']));
@@ -313,7 +366,7 @@ try {
 <title>Xem lịch trực khoa — Hệ thống Quản lý Giường bệnh</title>
 <link rel="stylesheet" href="../css/hethong.css">
 <link rel="stylesheet" href="../css/menu.css">
-<link rel="stylesheet" href="../css/xemLichTrucKhoa.css">
+<link rel="stylesheet" href="../css/xemLichTrucKhoa.css?v=<?php echo time(); ?>">
 <script src="../js/menu-loader.js" defer></script>
 <style>
   .avatar-ld { background: linear-gradient(135deg, #d97706, #f59e0b); }
@@ -330,7 +383,6 @@ try {
     <div class="tb-left">
       <div class="app-icon">H</div>
       <span class="app-title">Hệ thống Quản lý Giường bệnh</span>
-      <!-- SỬ DỤNG BIẾN ĐỘNG TỪ CẤU HÌNH -->
       <span class="app-sub">— <?php echo htmlspecialchars($ten_benh_vien); ?></span>
     </div>
     <div class="tb-right">
@@ -363,20 +415,26 @@ try {
 
     <aside class="sidebar">
       <div class="sidebar-section">
-        <div class="side-title">Khoa</div>
+        <div class="side-title"><?php echo $is_admin ? 'Danh sách khoa' : 'Khoa của bạn'; ?></div>
         <ul class="tree">
-          <li class="<?php echo ($filter_khoa == 0) ? 'active' : ''; ?>">
-            <a href="xemLichTrucKhoa.php">
-              <span>Tất cả khoa</span>
-            </a>
-          </li>
-          <?php foreach ($ds_khoa as $khoa): ?>
-            <li class="<?php echo ($filter_khoa == $khoa['MaKhoa']) ? 'active' : ''; ?>">
-              <a href="?MaKhoa=<?php echo $khoa['MaKhoa']; ?>">
-                <span><?php echo htmlspecialchars($khoa['TenKhoa']); ?></span>
+          <?php if ($is_admin): ?>
+            <?php foreach ($ds_khoa as $k_item):
+                $k_id = intval($k_item['MaKhoa']);
+                $is_k_active = ($k_id === $filter_khoa);
+            ?>
+            <li class="<?php echo $is_k_active ? 'active' : ''; ?>">
+              <a href="xemLichTrucKhoa.php?MaKhoa=<?php echo $k_id; ?>&view=<?php echo urlencode($view_mode); ?>">
+                <span><?php echo htmlspecialchars($k_item['TenKhoa']); ?></span>
               </a>
             </li>
-          <?php endforeach; ?>
+            <?php endforeach; ?>
+          <?php else: ?>
+            <li class="active">
+              <a href="xemLichTrucKhoa.php">
+                <span><?php echo htmlspecialchars($ten_khoa_hien_tai); ?></span>
+              </a>
+            </li>
+          <?php endif; ?>
         </ul>
       </div>
 
@@ -432,7 +490,9 @@ try {
 
       <!-- Filter bar -->
       <form class="filter-bar" method="GET" action="xemLichTrucKhoa.php" id="filterForm">
-        <input type="hidden" name="MaKhoa" value="<?php echo $filter_khoa; ?>">
+        <?php if ($is_admin && $filter_khoa > 0): ?>
+          <input type="hidden" name="MaKhoa" value="<?php echo (int)$filter_khoa; ?>">
+        <?php endif; ?>
         <div class="filter-group">
           <label>Chức danh</label>
           <select name="chuc_danh">
@@ -465,7 +525,7 @@ try {
           </svg>
           Lọc
         </button>
-        <a href="xemLichTrucKhoa.php" class="btn btn-secondary" style="text-decoration:none;">
+        <a href="xemLichTrucKhoa.php<?php echo ($is_admin && $filter_khoa > 0) ? ('?MaKhoa=' . (int)$filter_khoa) : ''; ?>" class="btn btn-secondary" style="text-decoration:none;">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14">
             <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
           </svg>
@@ -528,9 +588,9 @@ try {
         <div class="week-grid-wrapper">
           <div class="week-header">
             <div class="week-header-cell week-header-shift"><span>Ca trực</span></div>
-            <?php 
+            <?php
             $day_names = ['Thứ 2', 'Thứ 3', 'Thứ 4', 'Thứ 5', 'Thứ 6', 'Thứ 7', 'Chủ nhật'];
-            for ($i = 0; $i < 7; $i++): 
+            for ($i = 0; $i < 7; $i++):
                 $current_date = date('Y-m-d', strtotime($start_date_str . " +$i days"));
                 $is_today = ($current_date === date('Y-m-d'));
                 $is_weekend = ($i >= 5);
@@ -542,13 +602,13 @@ try {
             <?php endfor; ?>
           </div>
 
-          <?php 
+          <?php
           $shifts = [
               'SANG' => ['name' => 'Ca Sáng', 'class' => 'shift-morning-label', 'dot' => 'dot-morning', 'time' => '06:00 - 14:00'],
               'CHIEU' => ['name' => 'Ca Chiều', 'class' => 'shift-afternoon-label', 'dot' => 'dot-afternoon', 'time' => '14:00 - 22:00'],
               'DEM' => ['name' => 'Ca Đêm', 'class' => 'shift-night-label', 'dot' => 'dot-night', 'time' => '22:00 - 06:00']
           ];
-          foreach ($shifts as $shift_key => $shift_info): 
+          foreach ($shifts as $shift_key => $shift_info):
           ?>
           <div class="week-row">
             <div class="shift-label <?php echo $shift_info['class']; ?>">
@@ -556,7 +616,7 @@ try {
               <div class="shift-label-time"><?php echo $shift_info['time']; ?></div>
             </div>
 
-            <?php for ($i = 0; $i < 7; $i++): 
+            <?php for ($i = 0; $i < 7; $i++):
                 $current_date = date('Y-m-d', strtotime($start_date_str . " +$i days"));
                 $is_weekend = ($i >= 5);
                 $staff_list = $schedule[$current_date][$shift_key] ?? [];
@@ -569,7 +629,7 @@ try {
                   </div>
               <?php else: ?>
                   <div class="cell-staff-list">
-                    <?php foreach ($staff_list as $staff): 
+                    <?php foreach ($staff_list as $staff):
                         $r = getRoleInfo($staff['ChucDanh']);
                     ?>
                     <div class="cell-staff">
@@ -589,7 +649,7 @@ try {
       <!-- VIEW 2: NGÀY -->
       <div class="view-content <?php echo ($view_mode == 'ngay') ? 'active' : ''; ?>" id="view-ngay">
         <div class="day-view">
-          <?php 
+          <?php
           $today_date = date('Y-m-d');
           $day_shifts = [
               'SANG' => ['name' => 'Ca Sáng', 'class' => 'shift-morning', 'dot' => 'dot-morning', 'time' => '06:00 - 14:00'],
@@ -612,7 +672,7 @@ try {
               <?php if (empty($staff_list)): ?>
                   <p style="padding: 20px; text-align: center; color: #666;">Chưa có nhân viên trực.</p>
               <?php else: ?>
-                  <?php foreach ($staff_list as $staff): 
+                  <?php foreach ($staff_list as $staff):
                       $r = getRoleInfo($staff['ChucDanh']);
                   ?>
                   <div class="staff-card-lg">
@@ -650,14 +710,14 @@ try {
             $start_calendar->modify('monday this week');
             $end_calendar = clone $last_day;
             $end_calendar->modify('sunday this week');
-            
+
             $cursor = clone $start_calendar;
             while ($cursor <= $end_calendar):
                 $is_other_month = ($cursor->format('m') !== date('m'));
                 $is_today = ($cursor->format('Y-m-d') === date('Y-m-d'));
                 $is_weekend = (in_array($cursor->format('N'), [6, 7]));
                 $date_str = $cursor->format('Y-m-d');
-                
+
                 $ca_sang = isset($schedule[$date_str]['SANG']) ? count($schedule[$date_str]['SANG']) : 0;
                 $ca_chieu = isset($schedule[$date_str]['CHIEU']) ? count($schedule[$date_str]['CHIEU']) : 0;
                 $ca_dem = isset($schedule[$date_str]['DEM']) ? count($schedule[$date_str]['DEM']) : 0;
@@ -673,9 +733,9 @@ try {
                 <span class="sum-item <?php echo $ca_dem == 0 ? 'missing' : ''; ?>"><span class="sum-dot dot-night"></span><?php echo $ca_dem; ?></span>
               </div>
             </div>
-            <?php 
+            <?php
                 $cursor->modify('+1 day');
-            endwhile; 
+            endwhile;
             ?>
           </div>
         </div>
@@ -694,7 +754,7 @@ try {
               <?php if (empty($top_nhan_vien)): ?>
                   <p style="padding: 10px; color: #666;">Chưa có dữ liệu.</p>
               <?php else: ?>
-                  <?php foreach ($top_nhan_vien as $nv): 
+                  <?php foreach ($top_nhan_vien as $nv):
                       $r = getRoleInfo($nv['ChucDanh']);
                       $percent = min(100, ($nv['SoCa'] / 5) * 100);
                   ?>
@@ -748,7 +808,7 @@ try {
     <div class="sb-item">Khoa: <strong><?php echo htmlspecialchars($ten_khoa_hien_tai); ?></strong> · Tuần: <strong><?php echo $week_number; ?>/<?php echo $year; ?></strong> · Ca trực: <strong>21</strong></div>
     <div class="spacer"></div>
     <div class="sb-item">NV: <?php echo htmlspecialchars($ho_ten_nv); ?> — <?php echo htmlspecialchars($vai_tro_nv); ?></div>
-    <div class="sb-item"><?php echo date('d/m/Y H:i'); ?></div>
+    <div class="sb-item" id="realtime-clock"><?php echo date('d/m/Y H:i:s'); ?></div>
   </footer>
 
 </div>
@@ -779,6 +839,11 @@ function switchView(viewName) {
 
   var url = new URL(window.location.href);
   url.searchParams.set('view', viewName);
+  <?php if ($is_admin && $filter_khoa > 0): ?>
+    url.searchParams.set('MaKhoa', '<?php echo (int)$filter_khoa; ?>');
+  <?php else: ?>
+    url.searchParams.delete('MaKhoa');
+  <?php endif; ?>
   window.history.replaceState({}, '', url);
 }
 
@@ -797,43 +862,56 @@ document.querySelectorAll('.cell-staff').forEach(function (staff) {
 });
 
 document.getElementById('btn-prev').addEventListener('click', function () {
-  window.location.href = '?MaKhoa=<?php echo $filter_khoa; ?>&view=<?php echo $view_mode; ?>&week=<?php echo $week_number - 1; ?>';
+  var kParam = '<?php echo ($is_admin && $filter_khoa > 0) ? ("&MaKhoa=" . (int)$filter_khoa) : ""; ?>';
+  window.location.href = '?view=<?php echo $view_mode; ?>&week=<?php echo $week_number - 1; ?>' + kParam;
 });
 document.getElementById('btn-next').addEventListener('click', function () {
-  window.location.href = '?MaKhoa=<?php echo $filter_khoa; ?>&view=<?php echo $view_mode; ?>&week=<?php echo $week_number + 1; ?>';
+  var kParam = '<?php echo ($is_admin && $filter_khoa > 0) ? ("&MaKhoa=" . (int)$filter_khoa) : ""; ?>';
+  window.location.href = '?view=<?php echo $view_mode; ?>&week=<?php echo $week_number + 1; ?>' + kParam;
 });
 document.getElementById('btn-today').addEventListener('click', function () {
-  window.location.href = 'xemLichTrucKhoa.php';
+  var kParam = '<?php echo ($is_admin && $filter_khoa > 0) ? ("?MaKhoa=" . (int)$filter_khoa) : ""; ?>';
+  window.location.href = 'xemLichTrucKhoa.php' + kParam;
 });
 
-/**
- * Mở trang in lịch trực — giữ nguyên các tham số lọc hiện tại
- */
 function inLich() {
   var params = new URLSearchParams();
 
-  // Giữ filter khoa
-  var maKhoa = '<?php echo $filter_khoa; ?>';
-  if (maKhoa && maKhoa !== '0') params.set('MaKhoa', maKhoa);
+  <?php if ($is_admin && $filter_khoa > 0): ?>
+    params.set('MaKhoa', '<?php echo (int)$filter_khoa; ?>');
+  <?php endif; ?>
 
-  // Giữ filter chức danh, ca, nhân viên
   var form = document.getElementById('filterForm');
   if (form) {
     var chucDanh = form.querySelector('select[name="chuc_danh"]');
-    var ca        = form.querySelector('select[name="ca"]');
-    var nhanVien  = form.querySelector('input[name="nhan_vien"]');
+    var ca       = form.querySelector('select[name="ca"]');
+    var nhanVien = form.querySelector('input[name="nhan_vien"]');
     if (chucDanh && chucDanh.value) params.set('chuc_danh', chucDanh.value);
     if (ca && ca.value)             params.set('ca', ca.value);
     if (nhanVien && nhanVien.value) params.set('nhan_vien', nhanVien.value);
   }
 
-  // Giữ chế độ xem
   params.set('view', '<?php echo $view_mode; ?>');
-
-  // Đánh dấu xuất PDF
   params.set('export', 'pdf');
 
   window.open('xemLichTrucKhoa.php?' + params.toString(), '_blank');
+}
+
+var clockEl = document.getElementById('realtime-clock');
+if (clockEl) {
+  function pad2(n) { return String(n).padStart(2, '0'); }
+  function updateClock() {
+    var now = new Date();
+    clockEl.textContent =
+      pad2(now.getDate()) + '/' +
+      pad2(now.getMonth() + 1) + '/' +
+      now.getFullYear() + ' ' +
+      pad2(now.getHours()) + ':' +
+      pad2(now.getMinutes()) + ':' +
+      pad2(now.getSeconds());
+  }
+  updateClock();
+  setInterval(updateClock, 1000);
 }
 </script>
 

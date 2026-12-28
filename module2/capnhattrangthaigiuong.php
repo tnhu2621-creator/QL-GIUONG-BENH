@@ -7,6 +7,9 @@
  *                 để menu được gọi ra đúng cách
  * 🔧 ĐÃ SỬA LẦN 4: Thêm thanh lọc theo Khoa và Phòng (Cascading Filter)
  * 🔧 ĐÃ SỬA LẦN 5: Chặn cập nhật trạng thái nếu giường đang có bệnh nhân (DANG_DIEU_TRI)
+ * 🔧 ĐÃ SỬA LẦN 6: Đồng bộ mã giường hiển thị theo chuẩn TTG{SoPhong}{SoGiuong} giống quanlydanhmuc.php
+ * 🔧 ĐÃ SỬA LẦN 7: Thêm lọc theo Trạng thái giường kết hợp đồng thời với Khoa và Phòng
+ * 🔧 ĐÃ SỬA LẦN 8: Đọc mã hiển thị tùy chỉnh (BED_DISPLAY_CODE_{id}) từ CAU_HINH khi sửa ở Quản lý danh mục
  */
 
 // ==================== XÁC THỰC & KẾT NỐI CSDL (ĐỒNG BỘ VỚI QUANLYDANHMUC) ====================
@@ -33,30 +36,87 @@ $error_message = '';
 // 🔧 BIẾN QUYỀN
 $co_quyen_sua = coQuyen('Cập nhật trạng thái giường', 'sua');
 
+function formatBedCode($so_phong, $so_giuong): string {
+    return 'TTG' . trim((string)$so_phong) . trim((string)$so_giuong);
+}
+
+function cnLayMapMaHienThiGiuong(PDO $pdo): array {
+    $map = [];
+    try {
+        $st = $pdo->query("SELECT MaCauHinh, GiaTri FROM CAU_HINH WHERE MaCauHinh LIKE 'BED_DISPLAY_CODE_%'");
+        foreach ($st->fetchAll(PDO::FETCH_KEY_PAIR) as $key => $val) {
+            $id = (int)str_replace('BED_DISPLAY_CODE_', '', (string)$key);
+            if ($id > 0 && trim((string)$val) !== '') {
+                $map[$id] = trim((string)$val);
+            }
+        }
+    } catch (Throwable $e) { /* bỏ qua nếu bảng chưa có */ }
+    return $map;
+}
+
+function cnTenGiuongHienThi(int $maGiuong, $soPhong, $soGiuong, array $mapMaHienThi = []): string {
+    if (!empty($mapMaHienThi[$maGiuong])) {
+        return $mapMaHienThi[$maGiuong];
+    }
+    return formatBedCode($soPhong, $soGiuong);
+}
+
 // ==================== XÁC ĐỊNH KHOA CỦA USER ĐANG ĐĂNG NHẬP ====================
+$vai_tro_upper = mb_strtoupper(trim((string)$vai_tro_nv), 'UTF-8');
+$is_all_khoa_role = $is_admin || in_array($vai_tro_upper, ['GIAM_DOC', 'GIÁM ĐỐC', 'QUAN_TRI', 'QUẢN TRỊ'], true);
+
 $user_ma_khoa = null;
 $user_ten_khoa = '';
+$allowed_khoa = [];
 
-if (!$is_admin) {
-    // 1. Ưu tiên lấy từ session
-    $user_ma_khoa = isset($_SESSION['ma_khoa']) ? (int)$_SESSION['ma_khoa'] : null;
-
-    // 2. Nếu chưa có, truy vấn từ bảng tai_khoan
-    if (empty($user_ma_khoa) && !empty($_SESSION['user_id'])) {
+if (!$is_all_khoa_role) {
+    // 1. Lấy danh sách khoa được phân quyền từ phan_quyen_khoa (nếu có)
+    if (!empty($_SESSION['user_id'])) {
         try {
-            $st = $pdo->prepare("SELECT MaKhoa FROM tai_khoan WHERE MaTaiKhoan = ?");
-            $st->execute([$_SESSION['user_id']]);
-            $kq = $st->fetchColumn();
-            if ($kq !== false && $kq !== null && $kq !== '') {
-                $user_ma_khoa = (int)$kq;
-                $_SESSION['ma_khoa'] = $user_ma_khoa; // cache lại session
-            }
+            $st_pk = $pdo->prepare("
+                SELECT pk.MaKhoa
+                FROM phan_quyen_khoa pk
+                JOIN khoa k ON pk.MaKhoa = k.MaKhoa
+                WHERE pk.MaTaiKhoan = ? AND k.TrangThai = 'HOAT_DONG'
+            ");
+            $st_pk->execute([$_SESSION['user_id']]);
+            $allowed_khoa = array_map('intval', $st_pk->fetchAll(PDO::FETCH_COLUMN));
         } catch (PDOException $e) {
-            error_log('[capnhatgiuong] Không lấy được MaKhoa của user: ' . $e->getMessage());
+            error_log('[capnhatgiuong] Lỗi đọc phan_quyen_khoa: ' . $e->getMessage());
         }
     }
 
-    // 3. Lấy tên khoa để hiển thị
+    // 2. Fallback qua hàm hệ thống nếu có
+    if (empty($allowed_khoa) && function_exists('getDanhSachKhoaChoPhep')) {
+        $ds_cp = getDanhSachKhoaChoPhep();
+        if (is_array($ds_cp) && !empty($ds_cp)) {
+            $allowed_khoa = array_map('intval', $ds_cp);
+        }
+    }
+
+    // 3. Fallback MaKhoa từ session hoặc bảng tai_khoan
+    if (empty($allowed_khoa)) {
+        $user_ma_khoa = isset($_SESSION['ma_khoa']) ? (int)$_SESSION['ma_khoa'] : null;
+        if (empty($user_ma_khoa) && !empty($_SESSION['user_id'])) {
+            try {
+                $st = $pdo->prepare("SELECT MaKhoa FROM tai_khoan WHERE MaTaiKhoan = ?");
+                $st->execute([$_SESSION['user_id']]);
+                $kq = $st->fetchColumn();
+                if ($kq !== false && $kq !== null && $kq !== '' && (int)$kq > 0) {
+                    $user_ma_khoa = (int)$kq;
+                    $_SESSION['ma_khoa'] = $user_ma_khoa;
+                }
+            } catch (PDOException $e) {
+                error_log('[capnhatgiuong] Không lấy được MaKhoa của user: ' . $e->getMessage());
+            }
+        }
+        if ($user_ma_khoa) {
+            $allowed_khoa = [$user_ma_khoa];
+        }
+    } elseif (count($allowed_khoa) === 1) {
+        $user_ma_khoa = $allowed_khoa[0];
+    }
+
     if ($user_ma_khoa) {
         try {
             $st = $pdo->prepare("SELECT TenKhoa FROM khoa WHERE MaKhoa = ?");
@@ -92,11 +152,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['btn_luu'])) {
             $error_message = "Vui lòng chọn trạng thái mới.";
         } else {
             try {
-                // 🔧 KIỂM TRA BẢO MẬT: Trạng thái hiện tại có đang là DANG_DIEU_TRI không?
-                $st_chk = $pdo->prepare("SELECT TrangThai FROM giuong WHERE MaGiuong = ?");
-                $st_chk->execute([$ma_giuong_post]);
-                $current_status = $st_chk->fetchColumn();
+                $mapMaHienThi = cnLayMapMaHienThiGiuong($pdo);
 
+                // 🔧 Lấy thông tin giường hiện tại + mã hiển thị
+                $st_chk = $pdo->prepare("
+                    SELECT g.TrangThai, g.SoGiuong, p.SoPhong
+                    FROM giuong g
+                    JOIN phong p ON g.MaPhong = p.MaPhong
+                    WHERE g.MaGiuong = ?
+                ");
+                $st_chk->execute([$ma_giuong_post]);
+                $info_giuong_post = $st_chk->fetch(PDO::FETCH_ASSOC);
+
+                if (!$info_giuong_post) {
+                    throw new Exception("Không tìm thấy giường cần cập nhật.");
+                }
+
+                $current_status = $info_giuong_post['TrangThai'];
+                $ma_hien_thi_post = cnTenGiuongHienThi($ma_giuong_post, $info_giuong_post['SoPhong'], $info_giuong_post['SoGiuong'], $mapMaHienThi);
+
+                // 🔧 KIỂM TRA BẢO MẬT: Trạng thái hiện tại có đang là DANG_DIEU_TRI không?
                 if ($current_status === 'DANG_DIEU_TRI') {
                     throw new Exception("Không thể thay đổi trạng thái giường khi đang có bệnh nhân điều trị. Vui lòng làm thủ tục xuất viện trước.");
                 }
@@ -117,7 +192,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['btn_luu'])) {
                 $pdo->prepare("UPDATE giuong SET TrangThai = ? WHERE MaGiuong = ?")
                     ->execute([$trang_thai_moi, $ma_giuong_post]);
 
-                $_SESSION['flash_message'] = "Đã cập nhật trạng thái giường G" . $ma_giuong_post . " thành công.";
+                $_SESSION['flash_message'] = "Đã cập nhật trạng thái giường " . $ma_hien_thi_post . " thành công.";
                 header("Location: capnhattrangthaigiuong.php");
                 exit;
             } catch (Exception $e) {
@@ -132,10 +207,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['btn_luu'])) {
 // ==================== LẤY DỮ LIỆU ====================
 $giuong = null;
 $tree = [];
+$mapMaHienThi = cnLayMapMaHienThiGiuong($pdo);
 
 if ($ma_giuong > 0) {
     $stmt = $pdo->prepare("
-        SELECT g.MaGiuong, g.TrangThai, g.ViTri, p.TenPhong, k.MaKhoa, k.TenKhoa
+        SELECT g.MaGiuong, g.SoGiuong, g.TrangThai, g.ViTri, p.TenPhong, p.SoPhong, k.MaKhoa, k.TenKhoa
         FROM giuong g
         JOIN phong p ON g.MaPhong = p.MaPhong
         JOIN khoa k ON p.MaKhoa = k.MaKhoa
@@ -145,7 +221,7 @@ if ($ma_giuong > 0) {
     $giuong = $stmt->fetch(PDO::FETCH_ASSOC);
 
     if (!$giuong) {
-        $_SESSION['flash_error'] = "Không tìm thấy giường với mã G" . $ma_giuong;
+        $_SESSION['flash_error'] = "Không tìm thấy giường với mã #" . $ma_giuong;
         header('Location: capnhattrangthaigiuong.php');
         exit;
     }
@@ -164,7 +240,7 @@ if ($ma_giuong > 0) {
         $where_khoa = " AND k.MaKhoa IN ($list) ";
     }
 
-    $sql = "SELECT g.MaGiuong, g.TrangThai, g.ViTri,
+    $sql = "SELECT g.MaGiuong, g.SoGiuong, g.TrangThai, g.ViTri,
                    p.MaPhong, p.TenPhong, p.SoPhong,
                    k.MaKhoa, k.TenKhoa
             FROM giuong g
@@ -172,7 +248,7 @@ if ($ma_giuong > 0) {
             JOIN khoa k ON p.MaKhoa = k.MaKhoa
             WHERE k.TrangThai = 'HOAT_DONG'
             $where_khoa
-            ORDER BY k.TenKhoa, p.MaPhong, g.MaGiuong";
+            ORDER BY k.TenKhoa, p.MaPhong, g.SoGiuong, g.MaGiuong";
     $ds_giuong = $pdo->query($sql)->fetchAll(PDO::FETCH_ASSOC);
 
     foreach ($ds_giuong as $g) {
@@ -189,7 +265,10 @@ if ($ma_giuong > 0) {
             ];
         }
         $tree[$mk]['phong_list'][$mp]['giuong_list'][] = [
-            'MaGiuong' => $g['MaGiuong'], 'TrangThai' => $g['TrangThai'], 'ViTri' => $g['ViTri']
+            'MaGiuong' => $g['MaGiuong'],
+            'SoGiuong' => $g['SoGiuong'],
+            'TrangThai' => $g['TrangThai'],
+            'ViTri' => $g['ViTri']
         ];
     }
 }
@@ -264,7 +343,7 @@ function getBedStatusClass($tt) {
         </div>
       </div>
 
-      <!-- 🔧 BẮT ĐẦU THÊM MỚI: THANH LỌC KHOA VÀ PHÒNG -->
+      <!-- 🔧 THANH LỌC KHOA, PHÒNG VÀ TRẠNG THÁI GIƯỜNG -->
       <?php if ($ma_giuong === 0): // Chỉ hiển thị thanh lọc khi ở màn hình danh sách ?>
       <div class="filter-bar" style="display: flex; flex-wrap: wrap; gap: 15px; margin-bottom: 20px; background: #fff; padding: 12px 15px; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); align-items: center;">
         <div class="filter-group" style="display: flex; align-items: center; gap: 8px;">
@@ -283,23 +362,34 @@ function getBedStatusClass($tt) {
             <option value="">-- Chọn Khoa trước --</option>
           </select>
         </div>
+
+        <div class="filter-group" style="display: flex; align-items: center; gap: 8px;">
+          <label for="filter-trang-thai" style="font-weight: 600; font-size: 13px; color: #333;">Lọc theo Trạng thái:</label>
+          <select id="filter-trang-thai" class="form-control" style="padding: 6px 12px; border: 1px solid #ccc; border-radius: 4px; outline: none; min-width: 180px; font-size: 13px;">
+            <option value="">-- Tất cả trạng thái --</option>
+            <option value="empty">Giường trống</option>
+            <option value="occupied">Đang có bệnh nhân</option>
+            <option value="cleaning">Đang vệ sinh</option>
+            <option value="maintenance">Bảo trì / Hỏng</option>
+          </select>
+        </div>
         
         <button type="button" id="btn-reset-filter" style="padding: 6px 12px; background: #f0f0f0; border: 1px solid #ccc; border-radius: 4px; cursor: pointer; font-weight: 600; font-size: 13px; color: #333; transition: 0.2s;">Hủy lọc</button>
       </div>
       <?php endif; ?>
-      <!-- 🔧 KẾT THÚC THÊM MỚI -->
 
       <?php if ($ma_giuong > 0 && $giuong): ?>
         <?php 
         // 🔧 KIỂM TRA TRẠNG THÁI ĐỂ VÔ HIỆU HÓA FORM NẾU ĐANG ĐIỀU TRỊ
         $is_dang_dieu_tri = ($giuong['TrangThai'] === 'DANG_DIEU_TRI');
+        $ma_giuong_hien_thi = cnTenGiuongHienThi((int)$giuong['MaGiuong'], $giuong['SoPhong'], $giuong['SoGiuong'], $mapMaHienThi);
         ?>
         <div class="modal-overlay">
           <div class="modal">
             <form method="POST" action="capnhattrangthaigiuong.php?MaGiuong=<?php echo $ma_giuong; ?>">
               <input type="hidden" name="MaGiuong" value="<?php echo $ma_giuong; ?>">
               <div class="modal-header">
-                <h3>🛏️ Cập nhật giường — G<?php echo htmlspecialchars($giuong['MaGiuong']); ?></h3>
+                <h3>🛏️ Cập nhật giường — <?php echo htmlspecialchars($ma_giuong_hien_thi); ?></h3>
                 <a href="capnhattrangthaigiuong.php" class="modal-close">✕</a>
               </div>
               <div class="modal-body">
@@ -386,11 +476,13 @@ function getBedStatusClass($tt) {
                     <div class="bed-grid">
                       <?php foreach ($phong['giuong_list'] as $g): 
                           $status_class = getBedStatusClass($g['TrangThai']);
+                          $bed_code = cnTenGiuongHienThi((int)$g['MaGiuong'], $phong['SoPhong'], $g['SoGiuong'], $mapMaHienThi);
                       ?>
                         <a href="capnhattrangthaigiuong.php?MaGiuong=<?php echo $g['MaGiuong']; ?>" 
-                           class="bed-item <?php echo $status_class; ?>">
+                           class="bed-item <?php echo $status_class; ?>"
+                           data-status="<?php echo htmlspecialchars($status_class); ?>">
                           <div class="bed-item-head">
-                            <span class="bed-item-code">G<?php echo htmlspecialchars($g['MaGiuong']); ?></span>
+                            <span class="bed-item-code"><?php echo htmlspecialchars($bed_code); ?></span>
                             <span class="bed-item-dot"></span>
                           </div>
                           <span class="bed-item-status">
@@ -410,6 +502,7 @@ function getBedStatusClass($tt) {
     </main>
   </div>
 
+  <!-- 🔧 ĐÃ SỬA: Thêm id="realtime-clock" để đồng hồ chạy thời gian thực -->
   <footer class="statusbar">
     <div class="sb-item"><span class="sb-dot"></span> Sẵn sàng</div>
     <div class="sb-item">
@@ -428,95 +521,149 @@ function getBedStatusClass($tt) {
     </div>
     <div class="spacer"></div>
     <div class="sb-item">NV: <?php echo htmlspecialchars($ho_ten_nv); ?> — <?php echo htmlspecialchars($vai_tro_nv); ?></div>
-    <div class="sb-item"><?php echo date('d/m/Y H:i'); ?></div>
+    <div class="sb-item" id="realtime-clock"><?php echo date('d/m/Y H:i:s'); ?></div>
   </footer>
 </div>
 
-<!-- 🔧 BẮT ĐẦU THÊM MỚI: SCRIPT XỬ LÝ LỌC KHOA/PHÒNG -->
+<!-- 🔧 SCRIPT XỬ LÝ LỌC KHOA / PHÒNG / TRẠNG THÁI GIƯỜNG -->
 <script>
 document.addEventListener('DOMContentLoaded', function() {
     const filterKhoa = document.getElementById('filter-khoa');
     const filterPhong = document.getElementById('filter-phong');
+    const filterTrangThai = document.getElementById('filter-trang-thai');
     const btnReset = document.getElementById('btn-reset-filter');
     const deptSections = document.querySelectorAll('.dept-section');
 
-    // Nếu không tìm thấy thanh lọc (đang ở màn hình Modal) thì dừng
-    if (!filterKhoa || !filterPhong || !btnReset) return;
+    if (!filterKhoa || !filterPhong || !filterTrangThai || !btnReset) return;
 
-    // 1. Xử lý khi chọn Khoa
-    filterKhoa.addEventListener('change', function() {
-        const selectedMaKhoa = this.value;
-        
-        // Reset lại dropdown Phòng
+    function populatePhongOptions(selectedMaKhoa) {
+        if (selectedMaKhoa === '') {
+            filterPhong.innerHTML = '<option value="">-- Chọn Khoa trước --</option>';
+            filterPhong.value = '';
+            filterPhong.disabled = true;
+            return;
+        }
+
+        const prevPhong = filterPhong.value;
         filterPhong.innerHTML = '<option value="">-- Tất cả các phòng --</option>';
         filterPhong.disabled = false;
 
-        // Ẩn/Hiện các Khoa
-        deptSections.forEach(section => {
-            if (selectedMaKhoa === '' || section.getAttribute('data-makhoa') === selectedMaKhoa) {
-                section.style.display = 'block';
-                
-                // Nếu có chọn Khoa cụ thể, trích xuất danh sách Phòng đưa vào Dropdown
-                if (selectedMaKhoa !== '') {
-                    const rooms = section.querySelectorAll('.room-section');
-                    rooms.forEach(room => {
-                        const maPhong = room.getAttribute('data-maphong');
-                        // Lấy tên phòng (phần tử span thứ 2 trong room-header)
-                        const tenPhongSpan = room.querySelector('.room-header span:nth-of-type(2)');
-                        const tenPhong = tenPhongSpan ? tenPhongSpan.innerText : 'Phòng ' + maPhong;
-                        filterPhong.innerHTML += `<option value="${maPhong}">${tenPhong}</option>`;
-                    });
-                }
-            } else {
-                section.style.display = 'none';
-            }
-        });
-
-        // Hiển thị lại tất cả các phòng trong khoa vừa chọn
-        if (selectedMaKhoa !== '') {
-            document.querySelectorAll(`.dept-section[data-makhoa="${selectedMaKhoa}"] .room-section`).forEach(r => {
-                r.style.display = 'block';
+        const targetDept = document.querySelector(`.dept-section[data-makhoa="${selectedMaKhoa}"]`);
+        if (targetDept) {
+            targetDept.querySelectorAll('.room-section').forEach(room => {
+                const maPhong = room.getAttribute('data-maphong');
+                const tenPhongSpan = room.querySelector('.room-header span:nth-of-type(2)');
+                const tenPhong = tenPhongSpan ? tenPhongSpan.innerText : 'Phòng ' + maPhong;
+                filterPhong.innerHTML += `<option value="${maPhong}">${tenPhong}</option>`;
             });
         }
-    });
 
-    // 2. Xử lý khi chọn Phòng
-    filterPhong.addEventListener('change', function() {
-        const selectedMaPhong = this.value;
+        if (prevPhong && filterPhong.querySelector(`option[value="${prevPhong}"]`)) {
+            filterPhong.value = prevPhong;
+        } else {
+            filterPhong.value = '';
+        }
+    }
+
+    function applyFilters() {
         const selectedMaKhoa = filterKhoa.value;
+        const selectedMaPhong = filterPhong.value;
+        const selectedStatus = filterTrangThai.value;
 
-        if (selectedMaKhoa === '') return; // Chưa chọn khoa thì bỏ qua
+        deptSections.forEach(section => {
+            const deptMaKhoa = section.getAttribute('data-makhoa');
+            const matchKhoa = (selectedMaKhoa === '' || deptMaKhoa === selectedMaKhoa);
 
-        const currentDept = document.querySelector(`.dept-section[data-makhoa="${selectedMaKhoa}"]`);
-        if (!currentDept) return;
-
-        const rooms = currentDept.querySelectorAll('.room-section');
-        rooms.forEach(room => {
-            if (selectedMaPhong === '' || room.getAttribute('data-maphong') === selectedMaPhong) {
-                room.style.display = 'block';
-            } else {
-                room.style.display = 'none';
+            if (!matchKhoa) {
+                section.style.display = 'none';
+                return;
             }
+
+            let visibleRoomsInDept = 0;
+            section.querySelectorAll('.room-section').forEach(room => {
+                const roomMaPhong = room.getAttribute('data-maphong');
+                const matchPhong = (selectedMaPhong === '' || roomMaPhong === selectedMaPhong);
+
+                if (!matchPhong) {
+                    room.style.display = 'none';
+                    return;
+                }
+
+                let visibleBedsInRoom = 0;
+                room.querySelectorAll('.bed-item').forEach(bed => {
+                    const bedStatus = bed.getAttribute('data-status') || '';
+                    const matchStatus = (selectedStatus === '' || bedStatus === selectedStatus);
+
+                    if (matchStatus) {
+                        bed.style.display = '';
+                        visibleBedsInRoom++;
+                    } else {
+                        bed.style.display = 'none';
+                    }
+                });
+
+                if (visibleBedsInRoom > 0) {
+                    room.style.display = '';
+                    visibleRoomsInDept++;
+                } else {
+                    room.style.display = 'none';
+                }
+            });
+
+            section.style.display = (visibleRoomsInDept > 0) ? '' : 'none';
         });
+    }
+
+    filterKhoa.addEventListener('change', function() {
+        populatePhongOptions(this.value);
+        applyFilters();
     });
 
-    // 3. Xử lý nút Hủy lọc (Reset)
+    filterPhong.addEventListener('change', function() {
+        applyFilters();
+    });
+
+    filterTrangThai.addEventListener('change', function() {
+        applyFilters();
+    });
+
     btnReset.addEventListener('click', function() {
         filterKhoa.value = '';
         filterPhong.innerHTML = '<option value="">-- Chọn Khoa trước --</option>';
+        filterPhong.value = '';
         filterPhong.disabled = true;
-
-        // Hiển thị lại toàn bộ Khoa và Phòng
-        deptSections.forEach(section => {
-            section.style.display = 'block';
-            section.querySelectorAll('.room-section').forEach(room => {
-                room.style.display = 'block';
-            });
-        });
+        filterTrangThai.value = '';
+        applyFilters();
     });
 });
 </script>
-<!-- 🔧 KẾT THÚC THÊM MỚI -->
+
+<!-- 🔧 ĐỒNG HỒ THỜI GIAN THỰC (#realtime-clock) -->
+<script>
+(function () {
+    const clockEl = document.getElementById('realtime-clock');
+    if (!clockEl) return;
+
+    function pad2(n) {
+        return String(n).padStart(2, '0');
+    }
+
+    function updateClock() {
+        const now = new Date();
+        const day = pad2(now.getDate());
+        const month = pad2(now.getMonth() + 1);
+        const year = now.getFullYear();
+        const hours = pad2(now.getHours());
+        const minutes = pad2(now.getMinutes());
+        const seconds = pad2(now.getSeconds());
+
+        clockEl.textContent = `${day}/${month}/${year} ${hours}:${minutes}:${seconds}`;
+    }
+
+    updateClock();
+    setInterval(updateClock, 1000);
+})();
+</script>
 
 </body>
 </html>

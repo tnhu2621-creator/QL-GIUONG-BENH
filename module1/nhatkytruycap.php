@@ -175,25 +175,8 @@ if (isset($_GET['export']) && $_GET['export'] === 'excel') {
       xmlns="http://www.w3.org/TR/REC-html40">
 <head>
 <meta charset="UTF-8">
-<!--[if gte mso 9]>
-<xml>
- <x:ExcelWorkbook>
-  <x:ExcelWorksheets>
-   <x:ExcelWorksheet>
-    <x:Name>NhatKyTruyCap</x:Name>
-    <x:WorksheetOptions>
-     <x:FreezePanes/><x:FrozenNoSplit/>
-     <x:SplitHorizontal>5</x:SplitHorizontal>
-     <x:TopRowBottomPane>5</x:TopRowBottomPane>
-     <x:ActivePane>2</x:ActivePane>
-    </x:WorksheetOptions>
-   </x:ExcelWorksheet>
-  </x:ExcelWorksheets>
- </x:ExcelWorkbook>
-</xml>
-<![endif]-->
 <style>
-  /* 🔧 ĐỔI FONT CHỮ THÀNH TIMES NEW ROMAN */
+ 
   table { border-collapse: collapse; font-family: 'Times New Roman', Times, serif; font-size: 12pt; }
   td, th { padding: 6px 8px; vertical-align: middle; font-family: 'Times New Roman', Times, serif; }
   
@@ -416,12 +399,6 @@ if (isset($_GET['export']) && $_GET['export'] === 'print') {
   <div class="sign-area">
     <div class="role">Người lập báo cáo</div>
     <div class="hint">(Ký, ghi rõ họ tên)</div>
-    <div class="space"></div>
-    <div><?php echo h($hoTenToi); ?></div>
-  </div>
-  <div class="sign-area">
-    <div class="role">Giám đốc bệnh viện</div>
-    <div class="hint">(Ký, đóng dấu)</div>
     <div class="space"></div>
     <div>___________________</div>
   </div>
@@ -699,7 +676,8 @@ $taoUrl = function (array $them = []) use ($thamUrl): string {
     <div class="spacer"></div>
     <div class="sb-item"><?php echo number_format($tong); ?> bản ghi</div>
     <div class="sb-item">NV: <?php echo h($hoTenToi); ?> — <?php echo h(nhanVaiTro()); ?></div>
-    <div class="sb-item"><?php echo date('d/m/Y H:i'); ?></div>
+    <!-- 🔧 ĐÃ SỬA: Thêm id="realtime-clock" để đồng hồ chạy thời gian thực -->
+    <div class="sb-item" id="realtime-clock"><?php echo date('d/m/Y H:i:s'); ?></div>
   </footer>
 </div>
 
@@ -730,6 +708,31 @@ $taoUrl = function (array $them = []) use ($thamUrl): string {
   document.getElementById('btn-xoa-cu').addEventListener('click', function () { dlg.showModal(); });
   document.getElementById('btn-huy-xoa-cu').addEventListener('click', function () { dlg.close(); });
   dlg.addEventListener('click', function (e) { if (e.target === dlg) dlg.close(); });
+})();
+
+// 🔧 ĐỒNG HỒ THỜI GIAN THỰC (#realtime-clock)
+(function () {
+  const clockEl = document.getElementById('realtime-clock');
+  if (!clockEl) return;
+
+  function pad2(n) {
+    return String(n).padStart(2, '0');
+  }
+
+  function updateClock() {
+    const now = new Date();
+    const day = pad2(now.getDate());
+    const month = pad2(now.getMonth() + 1);
+    const year = now.getFullYear();
+    const hours = pad2(now.getHours());
+    const minutes = pad2(now.getMinutes());
+    const seconds = pad2(now.getSeconds());
+
+    clockEl.textContent = `${day}/${month}/${year} ${hours}:${minutes}:${seconds}`;
+  }
+
+  updateClock();
+  setInterval(updateClock, 1000);
 })();
 </script>
 
